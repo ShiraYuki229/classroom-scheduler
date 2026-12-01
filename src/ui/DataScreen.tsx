@@ -1,0 +1,421 @@
+import { useRef, useState } from "react";
+import { BS_PROGRAMS, GRADUATE_PROGRAMS, type CurriculumEntry } from "../domain/curriculum";
+import { useStore, type DataSettings } from "../state/store";
+
+export function DataScreen() {
+  const { state, update, curriculum, csvError, csvName } = useStore();
+  const { report } = curriculum;
+  const fileInput = useRef<HTMLInputElement>(null);
+  const setData = (recipe: (d: DataSettings) => DataSettings) => update((s) => ({ ...s, data: recipe(s.data) }));
+
+  const onFile = async (file: File | undefined) => {
+    if (!file) return;
+    const text = await file.text();
+    setData((d) => ({ ...d, csv: { name: file.name, text } }));
+  };
+
+  const programs = report.programs.map((p) => p.program);
+  const totalIssueRows = report.issues.length;
+
+  return (
+    <div className="screen">
+      <div className="screen-head">
+        <div>
+          <h2>Curriculum data</h2>
+          <p>
+            Each row is one course in one program's curriculum version, at a year level and term. The cleaning rules
+            below turn it into the course list the scheduler uses.
+          </p>
+        </div>
+        <div className="row">
+          <span className="muted small">Source: {csvName}</span>
+          <input
+            ref={fileInput}
+            type="file"
+            accept=".csv,text/csv"
+            hidden
+            data-testid="csv-input"
+            onChange={(e) => void onFile(e.target.files?.[0])}
+          />
+          <button className="btn" onClick={() => fileInput.current?.click()}>
+            Load a CSV file…
+          </button>
+          {state.data.csv && (
+            <button className="btn btn-ghost" onClick={() => setData((d) => ({ ...d, csv: null }))}>
+              Use built-in file
+            </button>
+          )}
+        </div>
+      </div>
+
+      {csvError && (
+        <div className="notice notice-bad">
+          Could not read {state.data.csv?.name}: {csvError} Showing the built-in file instead.
+        </div>
+      )}
+
+      <div className="stats">
+        <Stat value={report.rows} label="rows" />
+        <Stat value={report.distinctCodes} label="distinct course codes" />
+        <Stat value={report.programs.length} label="programs" />
+        <Stat value={`${report.versions[0]}–${report.versions[report.versions.length - 1]}`} label="curriculum versions" />
+        <Stat value={report.pairsAsWritten} label="lecture-lab pairs" />
+        <Stat value={report.sharedByAllBsPrograms} label="courses in all 3 BS programs" />
+      </div>
+
+      <div className="grid-2">
+        <div className="card">
+          <div className="card-head">
+            <h3>Programs to include</h3>
+            <p>Graduate programs are off by default.</p>
+          </div>
+          <div className="row" style={{ gap: 18 }}>
+            {programs.map((p) => {
+              const rows = report.programs.find((x) => x.program === p)?.rows ?? 0;
+              const checked = state.data.includedPrograms.includes(p);
+              return (
+                <label key={p} className="check">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() =>
+                      setData((d) => ({
+                        ...d,
+                        includedPrograms: checked
+                          ? d.includedPrograms.filter((x) => x !== p)
+                          : [...d.includedPrograms, p],
+                      }))
+                    }
+                  />
+                  <strong>{p}</strong>
+                  <span className="muted small">
+                    {rows} rows{(GRADUATE_PROGRAMS as readonly string[]).includes(p) ? " · graduate" : ""}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+        <div className="card">
+          <div className="card-head">
+            <h3>Course types</h3>
+            <p>By contact hours, per row.</p>
+          </div>
+          <div className="row" style={{ gap: 18 }}>
+            <span>
+              <span className="badge badge-lecture">Lecture only</span> {report.kinds.lectureOnly}
+            </span>
+            <span>
+              <span className="badge badge-lab">Lab only</span> {report.kinds.labOnly}
+            </span>
+            <span>
+              <span className="badge badge-accent">Both</span> {report.kinds.both}
+            </span>
+            <span>
+              <span className="badge">No contact hours</span> {report.kinds.zeroHours}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div className="card" data-testid="health-report">
+        <div className="card-head">
+          <h3>Health report</h3>
+          <p>{totalIssueRows} kinds of data problem found. Each is handled automatically or flagged for you.</p>
+        </div>
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Problem</th>
+                <th className="num">Count</th>
+                <th>How the app handles it</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.issues.map((issue) => (
+                <tr key={issue.id} data-issue={issue.id}>
+                  <td style={{ width: "34%" }}>
+                    <strong>{issue.title}</strong>
+                    {issue.examples.length > 0 && (
+                      <details className="examples">
+                        <summary>
+                          Show {issue.examples.length} detail{issue.examples.length === 1 ? "" : "s"}
+                        </summary>
+                        <ul>
+                          {issue.examples.map((ex, i) => (
+                            <li key={i}>{ex}</li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </td>
+                  <td className="num">
+                    <span className="count-pill" data-testid={`count-${issue.id}`}>
+                      {issue.count.toLocaleString()}
+                    </span>
+                    <div className="muted small">{issue.unit}</div>
+                  </td>
+                  <td>{issue.handling}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="grid-2">
+        <AliasEditor />
+        <ReferenceFixes />
+      </div>
+
+      <ElectiveChoices />
+    </div>
+  );
+}
+
+function Stat({ value, label }: { value: number | string; label: string }) {
+  return (
+    <div className="stat">
+      <div className="stat-value">{typeof value === "number" ? value.toLocaleString() : value}</div>
+      <div className="stat-label">{label}</div>
+    </div>
+  );
+}
+
+function AliasEditor() {
+  const { state, update, curriculum } = useStore();
+  const aliases = state.data.departmentAliases;
+  const [newFrom, setNewFrom] = useState("");
+  const setAliases = (next: Record<string, string>) =>
+    update((s) => ({ ...s, data: { ...s.data, departmentAliases: next } }));
+  const unmapped = curriculum.rawDepartments.filter((d) => !Object.hasOwn(aliases, d));
+
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h3>Department aliases</h3>
+        <p>The "Care Taker" spellings that mean the same department.</p>
+      </div>
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>As written in the file</th>
+              <th>Read as</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {Object.entries(aliases).map(([from, to]) => (
+              <tr key={from}>
+                <td>
+                  <code>{from === "" ? "(blank)" : `"${from}"`}</code>
+                </td>
+                <td>
+                  <input
+                    type="text"
+                    value={to}
+                    aria-label={`Alias for ${from || "blank"}`}
+                    onChange={(e) => setAliases({ ...aliases, [from]: e.target.value })}
+                  />
+                </td>
+                <td className="num">
+                  <button
+                    className="btn btn-small btn-ghost btn-danger"
+                    onClick={() => {
+                      const next = { ...aliases };
+                      delete next[from];
+                      setAliases(next);
+                    }}
+                  >
+                    Remove
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="row" style={{ marginTop: 10 }}>
+        <select value={newFrom} onChange={(e) => setNewFrom(e.target.value)} aria-label="Department to alias">
+          <option value="">Add an alias for…</option>
+          {unmapped.map((d) => (
+            <option key={d} value={d}>
+              {d === "" ? "(blank)" : d}
+            </option>
+          ))}
+        </select>
+        <button
+          className="btn btn-small"
+          disabled={newFrom === ""}
+          onClick={() => {
+            setAliases({ ...aliases, [newFrom]: newFrom });
+            setNewFrom("");
+          }}
+        >
+          Add
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ReferenceFixes() {
+  const { state, update, curriculum } = useStore();
+  const fixes = state.data.referenceFixes;
+  const setFixes = (next: Record<string, string>) =>
+    update((s) => ({ ...s, data: { ...s.data, referenceFixes: next } }));
+
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h3>Bad references</h3>
+        <p>Codes that don't match any course. Accept the suggestion or type the right code.</p>
+      </div>
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Code</th>
+              <th>Used by</th>
+              <th>Fix</th>
+            </tr>
+          </thead>
+          <tbody>
+            {curriculum.flaggedReferences.map((f) => {
+              const fixed = fixes[f.value];
+              return (
+                <tr key={f.value} data-reference={f.value}>
+                  <td>
+                    <code>{f.value}</code>
+                    <div className="muted small">{f.kind === "lowercase-code" ? "lowercase code" : "no such course"}</div>
+                  </td>
+                  <td className="small">{f.usedBy.join(", ")}</td>
+                  <td>
+                    {fixed ? (
+                      <div className="row">
+                        <span className="badge badge-ok">→ {fixed}</span>
+                        <button
+                          className="btn btn-small btn-ghost"
+                          onClick={() => {
+                            const next = { ...fixes };
+                            delete next[f.value];
+                            setFixes(next);
+                          }}
+                        >
+                          Undo
+                        </button>
+                      </div>
+                    ) : (
+                      <FixInput suggestion={f.suggestion} onApply={(code) => setFixes({ ...fixes, [f.value]: code })} />
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function FixInput({ suggestion, onApply }: { suggestion: string | null; onApply: (code: string) => void }) {
+  const [value, setValue] = useState(suggestion ?? "");
+  return (
+    <div className="row">
+      <input type="text" value={value} onChange={(e) => setValue(e.target.value)} style={{ width: 110 }} />
+      <button className="btn btn-small" disabled={!value.trim()} onClick={() => onApply(value.trim())}>
+        {value === suggestion ? "Use suggestion" : "Apply"}
+      </button>
+    </div>
+  );
+}
+
+function ElectiveChoices() {
+  const { state, update, curriculum } = useStore();
+  const placeholders = curriculum.entries.filter((e) => e.isElectivePlaceholder);
+  const pool = curriculum.entries.filter((e) => e.isElectivePool);
+  const choices = state.data.electiveChoices;
+
+  const optionsFor = (p: CurriculumEntry) => {
+    const sameProgram = pool.filter((e) => e.program === p.program);
+    const others = pool.filter((e) => e.program !== p.program && (BS_PROGRAMS as readonly string[]).includes(e.program));
+    return { sameProgram, others };
+  };
+
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h3>Elective placeholders</h3>
+        <p>
+          Each placeholder is scheduled as a generic Professional Elective. Pick a specific elective to use its code and
+          title; the hours stay those of the placeholder's own version.
+        </p>
+      </div>
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Program</th>
+              <th>Version</th>
+              <th>Year · Term</th>
+              <th>Placeholder</th>
+              <th>Hours</th>
+              <th>Scheduled as</th>
+            </tr>
+          </thead>
+          <tbody>
+            {placeholders.map((p) => {
+              const { sameProgram, others } = optionsFor(p);
+              return (
+                <tr key={p.id}>
+                  <td>{p.program}</td>
+                  <td>{p.version}</td>
+                  <td>
+                    Y{p.year} · T{p.term}
+                  </td>
+                  <td>{p.rawTitle.trim()}</td>
+                  <td>{p.lecHours} h</td>
+                  <td>
+                    <select
+                      value={choices[p.id] ?? ""}
+                      aria-label={`Elective for ${p.program} ${p.rawTitle}`}
+                      onChange={(e) => {
+                        const next = { ...choices };
+                        if (e.target.value) next[p.id] = e.target.value;
+                        else delete next[p.id];
+                        update((s) => ({ ...s, data: { ...s.data, electiveChoices: next } }));
+                      }}
+                    >
+                      <option value="">Professional Elective (generic)</option>
+                      {sameProgram.length > 0 && (
+                        <optgroup label={`${p.program} elective pool`}>
+                          {sameProgram.map((e) => (
+                            <option key={e.id} value={e.code}>
+                              {e.code} {e.title}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {others.length > 0 && (
+                        <optgroup label="Other programs' pools">
+                          {others.map((e) => (
+                            <option key={e.id} value={e.code}>
+                              {e.code} {e.title}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

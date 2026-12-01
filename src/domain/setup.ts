@@ -1,0 +1,269 @@
+import { parseCsv, toCsv } from "./csv";
+import { BS_PROGRAMS, GRADUATE_PROGRAMS } from "./curriculum";
+
+export const ROOM_TYPES = [
+  { id: "lecture", label: "Lecture room" },
+  { id: "mme-lab", label: "MME engineering lab" },
+  { id: "computer-lab", label: "Computer/drafting lab" },
+  { id: "physics-lab", label: "Physics lab" },
+  { id: "chemistry-lab", label: "Chemistry lab" },
+  { id: "electrical-lab", label: "Electrical lab" },
+] as const;
+export type RoomType = (typeof ROOM_TYPES)[number]["id"];
+
+export function roomTypeLabel(type: RoomType): string {
+  return ROOM_TYPES.find((t) => t.id === type)?.label ?? type;
+}
+
+export const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+export const DAY_LONG_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
+export const SLOT_MINUTES = 15;
+
+export interface TimeBlock {
+  day: number;
+  start: number;
+  end: number;
+}
+
+export interface Room {
+  id: string;
+  name: string;
+  type: RoomType;
+  capacity: number;
+  building: string;
+  blocked: TimeBlock[];
+  sample?: boolean;
+}
+
+export interface Grid {
+  days: number[];
+  start: number;
+  end: number;
+  blocked: TimeBlock[];
+}
+
+export interface CohortSections {
+  count: number;
+  enrollment: number | null;
+}
+
+export interface Setup {
+  term: number;
+  academicYear: string;
+  versionMapping: Record<string, Record<string, number>>;
+  sections: Record<string, Record<string, CohortSections>>;
+  sectionSize: number;
+  rooms: Room[];
+  roomTypeOverrides: Record<string, RoomType>;
+  grid: Grid;
+  roomDepartments: string[];
+}
+
+export const YEAR_LEVELS = [1, 2, 3, 4] as const;
+
+export function defaultVersion(program: string, year: number): number {
+  return (GRADUATE_PROGRAMS as readonly string[]).includes(program) ? 2026 : 2027 - year;
+}
+
+function sampleRoom(name: string, type: RoomType, capacity: number, building: string): Room {
+  return { id: roomIdFor(name), name, type, capacity, building, blocked: [], sample: true };
+}
+
+export const SAMPLE_ROOMS: Room[] = [
+  ...[301, 302, 303, 304, 305].map((n) => sampleRoom(`MME ${n}`, "lecture", 45, "MME Building")),
+  ...[101, 102, 103, 104, 105].map((n) => sampleRoom(`ANX ${n}`, "lecture", 45, "Annex")),
+  sampleRoom("MME Lab 1", "mme-lab", 40, "MME Building"),
+  sampleRoom("MME Lab 2", "mme-lab", 40, "MME Building"),
+  sampleRoom("MME Lab 3", "mme-lab", 40, "MME Building"),
+  sampleRoom("Computer Lab 1", "computer-lab", 40, "Annex"),
+  sampleRoom("Computer Lab 2", "computer-lab", 40, "Annex"),
+  sampleRoom("Physics Lab", "physics-lab", 40, "Science Building"),
+  sampleRoom("Chemistry Lab", "chemistry-lab", 40, "Science Building"),
+  sampleRoom("Electrical Lab", "electrical-lab", 40, "EECE Building"),
+];
+
+const ALL_PROGRAMS = [...BS_PROGRAMS, ...GRADUATE_PROGRAMS];
+
+export const DEFAULT_SETUP: Setup = {
+  term: 1,
+  academicYear: "2026–27",
+  versionMapping: Object.fromEntries(
+    ALL_PROGRAMS.map((p) => [p, Object.fromEntries(YEAR_LEVELS.map((y) => [String(y), defaultVersion(p, y)]))]),
+  ),
+  sections: Object.fromEntries(
+    ALL_PROGRAMS.map((p) => [p, Object.fromEntries(YEAR_LEVELS.map((y) => [String(y), { count: 1, enrollment: null }]))]),
+  ),
+  sectionSize: 40,
+  rooms: SAMPLE_ROOMS,
+  roomTypeOverrides: {},
+  grid: { days: [0, 1, 2, 3, 4, 5], start: 7 * 60, end: 21 * 60, blocked: [] },
+  roomDepartments: ["MME"],
+};
+
+export function versionFor(setup: Setup, program: string, year: number): number {
+  return setup.versionMapping[program]?.[String(year)] ?? defaultVersion(program, year);
+}
+
+export function sectionPlan(setup: Setup, program: string, year: number): { count: number; students: number } {
+  const cohort = setup.sections[program]?.[String(year)] ?? { count: 1, enrollment: null };
+  const size = Math.max(1, setup.sectionSize);
+  if (cohort.enrollment !== null && cohort.enrollment > 0) {
+    const count = Math.ceil(cohort.enrollment / size);
+    return { count, students: Math.ceil(cohort.enrollment / count) };
+  }
+  return { count: Math.max(0, Math.floor(cohort.count)), students: size };
+}
+
+export interface RoomTypeGuess {
+  type: RoomType;
+  reason: string;
+}
+
+export function guessLabRoomType(course: { code: string; title: string; owners: string[] }): RoomTypeGuess {
+  const code = course.code.toUpperCase();
+  const title = course.title.toUpperCase();
+  const owners = course.owners.map((o) => o.toUpperCase());
+  if (owners.includes("PHYSICS") || /^PHYS?\d/.test(code)) {
+    return { type: "physics-lab", reason: "PHYSICS course" };
+  }
+  if (/^CM\d/.test(code) || owners.some((o) => o.includes("CHEM"))) {
+    return { type: "chemistry-lab", reason: "chemistry course" };
+  }
+  const computerWord = /COMPUTER|\bCAD\b|PROGRAMMING|DRAFTING|DRAWING/.exec(title);
+  if (/^(CS|CSS|CPE|COE|DSS)\d/.test(code) || /^(CAD|DRAW)/.test(code) || computerWord) {
+    return { type: "computer-lab", reason: computerWord ? `title says "${computerWord[0]}"` : "computing course code" };
+  }
+  if (owners.some((o) => o.startsWith("EECE")) || /^(EE|ECE)\d/.test(code)) {
+    return { type: "electrical-lab", reason: "EECE course" };
+  }
+  if (owners.includes("MME") || owners.includes("ME") || /^(ME|MFGE|NRGY|MECH|MEC|MME|MMEC)\d/.test(code)) {
+    return { type: "mme-lab", reason: "MME course" };
+  }
+  return { type: "lecture", reason: "no lab type matched; uses a general classroom" };
+}
+
+export function formatClock(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `${h}:${String(m).padStart(2, "0")}`;
+}
+
+export function formatDuration(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m} min`;
+  return m === 0 ? `${h} h` : `${h} h ${m} min`;
+}
+
+const FRACTIONS: Record<number, string> = { 0: "", 15: "¼", 30: "½", 45: "¾" };
+
+export function formatHoursInWords(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m} minutes`;
+  const fraction = FRACTIONS[m];
+  if (fraction === undefined) return formatDuration(minutes);
+  return `${h}${fraction} hour${h === 1 && m === 0 ? "" : "s"}`;
+}
+
+function parseClock(s: string): number | null {
+  const m = /^(\d{1,2})(?::(\d{2}))?$/.exec(s.trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2] ?? 0);
+  if (h > 24 || min > 59) return null;
+  return h * 60 + min;
+}
+
+export function formatBlocks(blocks: readonly TimeBlock[]): string {
+  return blocks.map((b) => `${DAY_NAMES[b.day]} ${formatClock(b.start)}-${formatClock(b.end)}`).join("; ");
+}
+
+export function parseBlocks(text: string): { blocks: TimeBlock[]; errors: string[] } {
+  const blocks: TimeBlock[] = [];
+  const errors: string[] = [];
+  for (const part of text.split(/[;\n]/)) {
+    const p = part.trim();
+    if (!p) continue;
+    const m = /^([A-Za-z]{3})[a-z]*\s+(\S+)\s*[-–]\s*(\S+)$/.exec(p);
+    const day = m ? DAY_NAMES.findIndex((d) => d.toLowerCase() === m[1]!.toLowerCase()) : -1;
+    const start = m ? parseClock(m[2]!) : null;
+    const end = m ? parseClock(m[3]!) : null;
+    if (day < 0 || start === null || end === null || end <= start) {
+      errors.push(`"${p}" is not like "Wed 12:00-13:00"`);
+      continue;
+    }
+    blocks.push({ day, start, end });
+  }
+  return { blocks, errors };
+}
+
+export function roomIdFor(name: string): string {
+  return `room:${name.trim().toLowerCase().replace(/\s+/g, "-")}`;
+}
+
+export const ROOM_CSV_HEADER = ["Name", "Type", "Capacity", "Building", "Blocked times", "Sample"] as const;
+
+export function roomsToCsv(rooms: readonly Room[]): string {
+  return toCsv([
+    [...ROOM_CSV_HEADER],
+    ...rooms.map((r) => [
+      r.name,
+      roomTypeLabel(r.type),
+      r.capacity,
+      r.building,
+      formatBlocks(r.blocked),
+      r.sample ? "yes" : "",
+    ]),
+  ]);
+}
+
+export function roomsFromCsv(text: string): { rooms: Room[]; errors: string[] } {
+  const table = parseCsv(text);
+  const header = (table[0] ?? []).map((h) => h.trim().toLowerCase());
+  const col = (name: string) => header.indexOf(name.toLowerCase());
+  const errors: string[] = [];
+  for (const required of ["Name", "Type", "Capacity"]) {
+    if (col(required) < 0) errors.push(`Missing the "${required}" column.`);
+  }
+  if (errors.length > 0) return { rooms: [], errors };
+  const rooms: Room[] = [];
+  const seen = new Set<string>();
+  table.slice(1).forEach((cells, i) => {
+    const line = i + 2;
+    const cell = (name: string) => (col(name) >= 0 ? (cells[col(name)] ?? "").trim() : "");
+    const name = cell("Name");
+    if (!name) return;
+    const typeText = cell("Type").toLowerCase();
+    const type = ROOM_TYPES.find((t) => t.id === typeText || t.label.toLowerCase() === typeText)?.id;
+    const capacity = Number.parseInt(cell("Capacity"), 10);
+    const { blocks, errors: blockErrors } = parseBlocks(cell("Blocked times"));
+    if (!type) errors.push(`Line ${line}: unknown room type "${cell("Type")}".`);
+    if (!Number.isFinite(capacity) || capacity <= 0) errors.push(`Line ${line}: capacity must be a positive number.`);
+    errors.push(...blockErrors.map((e) => `Line ${line}: ${e}.`));
+    const id = roomIdFor(name);
+    if (seen.has(id)) errors.push(`Line ${line}: room "${name}" appears twice.`);
+    seen.add(id);
+    if (type && capacity > 0) {
+      const room: Room = { id, name, type, capacity, building: cell("Building"), blocked: blocks };
+      if (cell("Sample").toLowerCase() === "yes") room.sample = true;
+      rooms.push(room);
+    }
+  });
+  return { rooms, errors };
+}
+
+export function gridSlots(grid: Grid): number {
+  return Math.max(0, Math.floor((grid.end - grid.start) / SLOT_MINUTES));
+}
+
+export function openMinutesPerWeek(grid: Grid, extraBlocked: readonly TimeBlock[] = []): number {
+  let total = 0;
+  for (const day of grid.days) {
+    for (let t = grid.start; t < grid.end; t += SLOT_MINUTES) {
+      const blocked = [...grid.blocked, ...extraBlocked].some((b) => b.day === day && t < b.end && t + SLOT_MINUTES > b.start);
+      if (!blocked) total += SLOT_MINUTES;
+    }
+  }
+  return total;
+}
