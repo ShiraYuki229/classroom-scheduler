@@ -84,7 +84,9 @@ export function restoreState(raw: string | null): AppState {
       if (value !== undefined) merged[key] = { ...DEFAULT_STATE[key], ...value };
     }
     const state = merged as unknown as AppState;
-    if (state.setup.grid.slotMinutes === undefined) return { ...state, setup: { ...state.setup, grid: DEFAULT_GRID } };
+    if (state.setup.grid.slotMinutes === undefined) {
+      return { ...state, setup: { ...state.setup, grid: DEFAULT_GRID }, timetable: { ...state.timetable, saved: null } };
+    }
     return state;
   } catch {
     return DEFAULT_STATE;

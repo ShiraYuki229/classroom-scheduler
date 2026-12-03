@@ -14,6 +14,24 @@ describe("restoring a saved state", () => {
     expect(state.timetable.pins).toEqual(v1.timetable.pins);
   });
 
+  it("drops a version 1 saved timetable, whose times are off the period grid, and keeps pins", () => {
+    const pins = { "BSME 1-A|L1|lec1": { day: 0, start: 420, roomId: "room:mme-301" } };
+    const saved = {
+      placements: [{ sessionId: "BSME 1-A|L1|lec1", day: 0, start: 420, roomId: "room:mme-301", pinned: true }],
+      unplaced: [],
+      swaps: 0,
+      elapsedMs: 5,
+      inputKey: "k",
+      term: 1,
+      generatedAt: 1,
+      roundTripMs: 9,
+    };
+    const v1 = { setup: { ...DEFAULT_SETUP, grid: { days: [0, 1, 2, 3, 4, 5], start: 420, end: 1260, blocked: [] } }, timetable: { pins, saved } };
+    const state = restoreState(JSON.stringify(v1));
+    expect(state.timetable.saved).toBeNull();
+    expect(state.timetable.pins).toEqual(pins);
+  });
+
   it("keeps a grid that already has a period length", () => {
     const grid = { ...DEFAULT_GRID, days: [0, 2, 4], end: 18 * 60 };
     const state = restoreState(JSON.stringify({ setup: { ...DEFAULT_SETUP, grid } }));
