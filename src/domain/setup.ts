@@ -55,6 +55,10 @@ export interface Setup {
   versionMapping: Record<string, Record<string, number>>;
   sections: Record<string, Record<string, CohortSections>>;
   sectionSize: number;
+  lectureCap: number;
+  labCap: number;
+  /** Share of the cap a section may go over before another section opens: 0.1 is 10%. */
+  overflow: number;
   rooms: Room[];
   roomTypeOverrides: Record<string, RoomType>;
   grid: Grid;
@@ -96,6 +100,9 @@ export const DEFAULT_SETUP: Setup = {
     ALL_PROGRAMS.map((p) => [p, Object.fromEntries(YEAR_LEVELS.map((y) => [String(y), { count: 1, enrollment: null }]))]),
   ),
   sectionSize: 40,
+  lectureCap: 30,
+  labCap: 24,
+  overflow: 0.1,
   rooms: SAMPLE_ROOMS,
   roomTypeOverrides: {},
   grid: DEFAULT_GRID,
@@ -113,12 +120,25 @@ export function activeAlignment(report: AlignmentReport, setup: Setup): Alignmen
 
 export function sectionPlan(setup: Setup, program: string, year: number): { count: number; students: number } {
   const cohort = setup.sections[program]?.[String(year)] ?? { count: 1, enrollment: null };
-  const size = Math.max(1, setup.sectionSize);
   if (cohort.enrollment !== null && cohort.enrollment > 0) {
-    const count = Math.ceil(cohort.enrollment / size);
+    const count = sectionsNeeded(cohort.enrollment, setup.lectureCap, setup.overflow);
     return { count, students: Math.ceil(cohort.enrollment / count) };
   }
-  return { count: Math.max(0, Math.floor(cohort.count)), students: size };
+  return { count: Math.max(0, Math.floor(cohort.count)), students: Math.max(1, setup.sectionSize) };
+}
+
+const softCap = (cap: number, overflow: number) => Math.max(1, cap) * (1 + Math.max(0, overflow));
+
+export function sectionsNeeded(enrollment: number, cap: number, overflow: number): number {
+  return enrollment <= 0 ? 0 : Math.ceil(enrollment / softCap(cap, overflow) - 1e-9);
+}
+
+export function overSoftCap(enrolled: number, maxSlots: number, overflow: number): boolean {
+  return maxSlots > 0 && enrolled > softCap(maxSlots, overflow) + 1e-9;
+}
+
+export function labGroups(students: number, labCap: number): number {
+  return Math.max(1, Math.ceil(students / Math.max(1, labCap)));
 }
 
 export interface RoomTypeGuess {
@@ -173,11 +193,16 @@ export function formatHoursInWords(minutes: number): string {
   return `${h}${fraction} hour${h === 1 && m === 0 ? "" : "s"}`;
 }
 
-function parseClock(s: string): number | null {
-  const m = /^(\d{1,2})(?::(\d{2}))?$/.exec(s.trim());
+/** Reads "13:30", "9", or "01:30 PM" as minutes after midnight. */
+export function parseClock(s: string): number | null {
+  const m = /^(\d{1,2})(?::(\d{2}))?\s*([AP]M)?$/i.exec(s.trim());
   if (!m) return null;
-  const h = Number(m[1]);
+  let h = Number(m[1]);
   const min = Number(m[2] ?? 0);
+  if (m[3]) {
+    if (h < 1 || h > 12) return null;
+    h = (h % 12) + (m[3].toUpperCase() === "PM" ? 12 : 0);
+  }
   if (h > 24 || min > 59) return null;
   return h * 60 + min;
 }
