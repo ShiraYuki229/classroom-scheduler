@@ -20,22 +20,22 @@ describe("Term 1 with default inputs", () => {
   );
 
   it("produces the expected session count for each section", () => {
-    // Hand-derived from the CSV: a lecture meets once per 90-minute period; each lab is one block.
+    // Hand-derived from the CSV after term alignment: a lecture meets once per 90-minute period; each lab is one block.
     expect(countBySection).toEqual({
       "BSME 1-A": 17,
-      "BSME 2-A": 14,
+      "BSME 2-A": 21,
       "BSME 3-A": 18,
       "BSME 4-A": 7,
       "BSMFGE 1-A": 17,
-      "BSMFGE 2-A": 14,
-      "BSMFGE 3-A": 18,
+      "BSMFGE 2-A": 15,
+      "BSMFGE 3-A": 15,
       "BSMFGE 4-A": 14,
       "BSNRGE 1-A": 16,
-      "BSNRGE 2-A": 13,
+      "BSNRGE 2-A": 14,
       "BSNRGE 3-A": 19,
       "BSNRGE 4-A": 2,
     });
-    expect(plan.sessions.length).toBe(169);
+    expect(plan.sessions.length).toBe(175);
   });
 
   it("uses the version mapping Year N → 2027 − N", () => {

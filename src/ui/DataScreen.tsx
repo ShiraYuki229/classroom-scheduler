@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { BS_PROGRAMS, GRADUATE_PROGRAMS, type CurriculumEntry } from "../domain/curriculum";
+import { activeAlignment } from "../domain/setup";
 import { useStore, type DataSettings } from "../state/store";
 
 export function DataScreen() {
@@ -164,6 +165,8 @@ export function DataScreen() {
         </div>
       </div>
 
+      <AlignmentConflicts />
+
       <div className="grid-2">
         <AliasEditor />
         <ReferenceFixes />
@@ -179,6 +182,60 @@ function Stat({ value, label }: { value: number | string; label: string }) {
     <div className="stat">
       <div className="stat-value">{typeof value === "number" ? value.toLocaleString() : value}</div>
       <div className="stat-label">{label}</div>
+    </div>
+  );
+}
+
+function AlignmentConflicts() {
+  const { state, curriculum } = useStore();
+  const { moves, conflicts } = activeAlignment(curriculum.alignment, state.setup);
+
+  return (
+    <div className="card" data-testid="alignment-conflicts">
+      <div className="card-head">
+        <h3>Prerequisite conflicts from term alignment</h3>
+        <p>
+          A 2023 to 2025 course takes its 2026 term and hours when the 2026 version has it in the same program and year
+          level. In the versions chosen on the Setup screen, {moves.length} course{moves.length === 1 ? "" : "s"} moved
+          term.{" "}
+          {conflicts.length === 0
+            ? "No prerequisite ends up in the same term as its course or later."
+            : `In ${conflicts.length} case${conflicts.length === 1 ? "" : "s"}, a prerequisite now comes in the same term as the course that needs it, or later. Fix these by hand in the curriculum file.`}
+        </p>
+      </div>
+      {conflicts.length > 0 && (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Program</th>
+                <th>Year</th>
+                <th>Course</th>
+                <th>Needs prerequisite</th>
+              </tr>
+            </thead>
+            <tbody>
+              {conflicts.map((c) => (
+                <tr
+                  key={`${c.program}|${c.version}|${c.year}|${c.courseCode}|${c.prerequisiteCode}`}
+                  data-testid="alignment-conflict"
+                >
+                  <td>
+                    {c.program} <span className="muted small">{c.version} version</span>
+                  </td>
+                  <td>Year {c.year}</td>
+                  <td>
+                    <code>{c.courseCode}</code> Term {c.courseTerm}
+                  </td>
+                  <td>
+                    <code>{c.prerequisiteCode}</code> Term {c.prerequisiteTerm}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

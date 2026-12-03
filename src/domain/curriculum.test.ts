@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import curriculumCsv from "../data/mme-curriculum.csv?raw";
 import { parseCsv, toCsv } from "./csv";
 import { CsvFormatError, cleanCurriculum, DEFAULT_CLEANING_RULES } from "./curriculum";
+import { activeAlignment, DEFAULT_SETUP } from "./setup";
 
 const curriculum = cleanCurriculum(curriculumCsv);
 const issue = (id: string) => {
@@ -120,9 +121,12 @@ describe("profiling counts on the real curriculum file", () => {
     expect(emg.prerequisites).toEqual([]);
   });
 
-  it("keeps each row's own hours", () => {
-    const ged108 = curriculum.entries.filter((e) => e.code === "GED108" && e.program === "BSME");
-    expect(Object.fromEntries(ged108.map((e) => [e.version, e.lecHours]))).toMatchObject({ 2026: 4.5, 2025: 3.5 });
+  it("uses 2026 hours for an older course at the same year level and keeps its own hours otherwise", () => {
+    const ged108 = (program: string, version: number) =>
+      curriculum.entries.find((e) => e.code === "GED108" && e.program === program && e.version === version)!;
+    expect(ged108("BSME", 2026)).toMatchObject({ year: 1, lecHours: 4.5 });
+    expect(ged108("BSME", 2025)).toMatchObject({ year: 1, lecHours: 4.5 });
+    expect(ged108("BSNRGE", 2023)).toMatchObject({ year: 2, lecHours: 3.5 });
   });
 
   it("shows the most common title spelling", () => {
@@ -142,6 +146,64 @@ describe("profiling counts on the real curriculum file", () => {
     expect(curriculum.dependentsByCode.get("MATH166")).toBe(301);
     expect(curriculum.dependentsByCode.get("MATH176")).toBe(300);
     expect(curriculum.maxDependents).toBe(302);
+  });
+});
+
+describe("term alignment to the 2026 version", () => {
+  const active = activeAlignment(curriculum.alignment, DEFAULT_SETUP);
+  const countBy = (items: { program: string; year: number }[]) => {
+    const counts: Record<string, number> = {};
+    for (const { program, year } of items) {
+      const key = `${program} Y${year}`;
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+    return counts;
+  };
+
+  it("moves 15 courses and lists 14 prerequisite conflicts under the default versions", () => {
+    expect(active.moves).toHaveLength(15);
+    expect(countBy(active.moves)).toEqual({ "BSME Y2": 4, "BSME Y3": 1, "BSMFGE Y2": 4, "BSMFGE Y3": 1, "BSNRGE Y2": 5 });
+    expect(active.conflicts).toHaveLength(14);
+    expect(countBy(active.conflicts)).toEqual({ "BSME Y2": 6, "BSMFGE Y2": 6, "BSNRGE Y2": 2 });
+  });
+
+  it("only reports conflicts that a move created", () => {
+    const moved = new Set(active.moves.map((m) => `${m.program}|${m.version}|${m.year}|${m.code}`));
+    for (const c of active.conflicts) {
+      const key = (code: string) => `${c.program}|${c.version}|${c.year}|${code}`;
+      expect(moved.has(key(c.courseCode)) || moved.has(key(c.prerequisiteCode))).toBe(true);
+    }
+  });
+
+  it("moves BSME 2025 Year 2 PHY105 into Term 1, where its prerequisite PHY104 stays", () => {
+    expect(active.moves).toContainEqual(
+      expect.objectContaining({ program: "BSME", version: 2025, year: 2, code: "PHY105", fromTerm: 2, toTerm: 1 }),
+    );
+    expect(active.conflicts).toContainEqual({
+      program: "BSME",
+      version: 2025,
+      year: 2,
+      courseCode: "PHY105",
+      courseTerm: 1,
+      prerequisiteCode: "PHY104",
+      prerequisiteTerm: 1,
+    });
+  });
+
+  it("grows BSME 2025 Year 2 Term 1 to 47.3 weekly class hours", () => {
+    const hours = curriculum.entries
+      .filter((e) => e.program === "BSME" && e.version === 2025 && e.year === 2 && e.term === 1)
+      .reduce((n, e) => n + e.lecHours + e.labHours, 0);
+    expect(hours).toBeCloseTo(47.34, 2);
+  });
+
+  it("aligns versions the setup does not schedule, and follows the setup's version choice", () => {
+    expect(curriculum.alignment.moves.length).toBeGreaterThan(active.moves.length);
+    const bsmeYear2On2024 = { ...DEFAULT_SETUP.versionMapping, BSME: { ...DEFAULT_SETUP.versionMapping.BSME, 2: 2024 } };
+    const shifted = activeAlignment(curriculum.alignment, { ...DEFAULT_SETUP, versionMapping: bsmeYear2On2024 });
+    const bsmeYear2 = shifted.conflicts.filter((c) => c.program === "BSME" && c.year === 2);
+    expect(bsmeYear2.map((c) => c.version)).toEqual(bsmeYear2.map(() => 2024));
+    expect(bsmeYear2).toContainEqual(expect.objectContaining({ courseCode: "PHY105", prerequisiteCode: "PHY104" }));
   });
 });
 

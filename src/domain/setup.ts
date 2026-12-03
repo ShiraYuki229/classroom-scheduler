@@ -1,5 +1,5 @@
 import { parseCsv, toCsv } from "./csv";
-import { BS_PROGRAMS, GRADUATE_PROGRAMS } from "./curriculum";
+import { BS_PROGRAMS, GRADUATE_PROGRAMS, type AlignmentReport } from "./curriculum";
 
 export const ROOM_TYPES = [
   { id: "lecture", label: "Lecture room" },
@@ -104,6 +104,11 @@ export const DEFAULT_SETUP: Setup = {
 
 export function versionFor(setup: Setup, program: string, year: number): number {
   return setup.versionMapping[program]?.[String(year)] ?? defaultVersion(program, year);
+}
+
+export function activeAlignment(report: AlignmentReport, setup: Setup): AlignmentReport {
+  const active = (r: { program: string; version: number; year: number }) => r.version === versionFor(setup, r.program, r.year);
+  return { moves: report.moves.filter(active), conflicts: report.conflicts.filter(active) };
 }
 
 export function sectionPlan(setup: Setup, program: string, year: number): { count: number; students: number } {
