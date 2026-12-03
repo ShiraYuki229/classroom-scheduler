@@ -3,7 +3,7 @@ import curriculumCsv from "../data/mme-curriculum.csv?raw";
 import { BS_PROGRAMS, cleanCurriculum } from "./curriculum";
 import { FACTORS, MAX_BOOST, prioritize, type Weights } from "./priority";
 import { mulberry32 } from "./random";
-import { schedule, type ScheduleInput } from "./scheduler";
+import { schedule, type Placement, type ScheduleInput } from "./scheduler";
 import { buildTerm, type Session } from "./sessions";
 import { DEFAULT_SETUP, YEAR_LEVELS, type Room, type Setup } from "./setup";
 import { validateTimetable } from "./validate";
@@ -48,6 +48,83 @@ function expectSound(input: ScheduleInput) {
   for (const u of result.unplaced) expect(u.reason.length).toBeGreaterThan(10);
   return result;
 }
+
+const PERIOD_STARTS = [7.5, 9, 10.5, 12, 13.5, 15, 16.5, 18, 19.5].map((h) => h * 60);
+
+function meetingPatterns(sessions: readonly Session[], placements: readonly Placement[]) {
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  const lectures = new Map<string, { p: Placement; s: Session }[]>();
+  for (const p of placements) {
+    const s = byId.get(p.sessionId)!;
+    if (s.kind !== "lecture") continue;
+    const key = `${s.sectionId}|${s.entryId}`;
+    lectures.set(key, [...(lectures.get(key) ?? []), { p, s }]);
+  }
+  const patterns = new Map<string, string>();
+  const broken: string[] = [];
+  for (const [key, list] of lectures) {
+    const runs: number[] = [];
+    for (const day of new Set(list.map((x) => x.p.day))) {
+      const sameDay = list.filter((x) => x.p.day === day).sort((a, b) => a.p.start - b.p.start);
+      for (let k = 1; k < sameDay.length; k++) {
+        const prev = sameDay[k - 1]!;
+        const cur = sameDay[k]!;
+        if (cur.p.start !== prev.p.start + prev.s.minutes || cur.p.roomId !== prev.p.roomId) broken.push(`${key} day ${day}`);
+      }
+      runs.push(sameDay.reduce((n, x) => n + x.s.minutes / 90, 0));
+    }
+    patterns.set(key, runs.sort((a, b) => b - a).join("+"));
+  }
+  return { patterns, broken };
+}
+
+describe("90-minute periods", () => {
+  it.each([1, 2, 3])("starts every Term %i session at a period start and ends it on a period boundary", (term) => {
+    const input = inputFor(setupFor(term, 1));
+    const result = expectSound(input);
+    const byId = new Map(input.sessions.map((s) => [s.id, s]));
+    expect(result.placements.length).toBeGreaterThan(50);
+    for (const p of result.placements) {
+      const s = byId.get(p.sessionId)!;
+      expect(PERIOD_STARTS, p.sessionId).toContain(p.start);
+      expect(s.minutes % 90, p.sessionId).toBe(0);
+      expect(p.start + s.minutes, p.sessionId).toBeLessThanOrEqual(21 * 60);
+    }
+  });
+
+  it.each([1, 2, 3].flatMap((term) => [1, 3].map((n) => ({ term, n }))))(
+    "places each lecture's meetings on different days or back to back in one room (Term $term, $n section(s))",
+    ({ term, n }) => {
+      const input = inputFor(setupFor(term, n));
+      const result = schedule(input);
+      const { patterns, broken } = meetingPatterns(input.sessions, result.placements);
+      expect(broken).toEqual([]);
+      const threes = input.sessions.filter((s) => s.kind === "lecture" && s.meetings === 3 && s.meeting === 1);
+      expect(threes.length).toBeGreaterThan(5);
+      const counts = new Map<string, number>();
+      for (const s of threes) {
+        const pattern = patterns.get(`${s.sectionId}|${s.entryId}`);
+        if (pattern === undefined) continue;
+        expect(["1+1+1", "2+1", "3"]).toContain(pattern);
+        counts.set(pattern, (counts.get(pattern) ?? 0) + 1);
+      }
+      console.log(`Term ${term}, ${n} section(s): 3-period lecture patterns`, Object.fromEntries(counts));
+    },
+  );
+
+  it("places the 9-hour lab ME123L-5 as one 6-period block on one day", () => {
+    const input = inputFor(setupFor(2, 1));
+    const result = expectSound(input);
+    const labs = input.sessions.filter((s) => s.code === "ME123L-5");
+    expect(labs.length).toBeGreaterThan(0);
+    const at = new Map(result.placements.map((p) => [p.sessionId, p]));
+    for (const lab of labs) {
+      expect(lab.minutes).toBe(540);
+      expect(result.placements.filter((p) => p.sessionId === lab.id).length).toBe(1);
+      expect(PERIOD_STARTS.slice(0, 4)).toContain(at.get(lab.id)!.start);
+    }
+  });
+});
 
 describe("generated timetables never break a hard rule", () => {
   const cases = [1, 2, 3].flatMap((term) => [1, 3].map((n) => ({ term, n })));
@@ -98,20 +175,6 @@ describe("preferences on the default setup", () => {
     expect(result.unplaced).toEqual([]);
   });
 
-  it("puts a course's two meetings at the same time, nearly always on non-consecutive days", () => {
-    const pairs = input.sessions.filter((s) => s.kind === "lecture" && s.meetings === 2 && s.meeting === 1);
-    expect(pairs.length).toBeGreaterThan(20);
-    let apart = 0;
-    for (const s of pairs) {
-      const a = at.get(s.id)!;
-      const b = at.get(s.id.replace(/lec1$/, "lec2"))!;
-      expect(a.day).not.toBe(b.day);
-      expect(a.start).toBe(b.start);
-      if (Math.abs(a.day - b.day) >= 2) apart++;
-    }
-    console.log(`meetings on non-consecutive days: ${apart}/${pairs.length}`);
-    expect(apart / pairs.length).toBeGreaterThanOrEqual(0.9);
-  });
 
   it("puts most labs on the same day as their lecture or the next day", () => {
     const labs = input.sessions.filter((s) => s.kind === "lab");
@@ -129,38 +192,27 @@ describe("preferences on the default setup", () => {
     expect(near / paired).toBeGreaterThanOrEqual(0.8);
   });
 
-  it("keeps section days short, with a lunch hour and no gap over 3 hours", () => {
-    const bySectionDay = new Map<string, [number, number][]>();
+  it("keeps section days short, with no gap over 3 hours", () => {
+    const bySectionDay = new Map<string, { start: number; end: number; s: Session }[]>();
     for (const p of result.placements) {
       const s = byId.get(p.sessionId)!;
       const key = `${s.sectionId}|${p.day}`;
       const list = bySectionDay.get(key) ?? [];
-      list.push([p.start, p.start + s.minutes]);
+      list.push({ start: p.start, end: p.start + s.minutes, s });
       bySectionDay.set(key, list);
     }
     const long: string[] = [];
-    const noLunch: string[] = [];
-    let fixable = 0;
+    let limited = 0;
     for (const [key, list] of bySectionDay) {
-      list.sort((x, y) => x[0] - y[0]);
-      for (let k = 1; k < list.length; k++) expect(list[k]![0] - list[k - 1]![1], `${key} gap`).toBeLessThanOrEqual(180);
-      if (list.some(([a, b]) => b - a > 480)) continue;
-      fixable++;
-      const load = list.reduce((n, [a, b]) => n + b - a, 0);
+      list.sort((x, y) => x.start - y.start);
+      for (let k = 1; k < list.length; k++) expect(list[k]!.start - list[k - 1]!.end, `${key} gap`).toBeLessThanOrEqual(180);
+      if (list.some((x) => x.s.kind === "lab" && x.s.minutes >= 4 * 90)) continue;
+      limited++;
+      const load = list.reduce((n, x) => n + x.end - x.start, 0);
       if (load > 480) long.push(`${key} ${load / 60} h`);
-      const busyInLunch = list.filter(([a, b]) => a < 14 * 60 && b > 11 * 60);
-      let free = 0;
-      let cursor = 11 * 60;
-      for (const [a, b] of busyInLunch) {
-        free = Math.max(free, a - cursor);
-        cursor = Math.max(cursor, b);
-      }
-      free = Math.max(free, 14 * 60 - cursor);
-      if (busyInLunch.length > 0 && free < 60) noLunch.push(key);
     }
-    console.log(`over 8 h: ${long.length}/${fixable}`, long, `no lunch hour: ${noLunch.length}/${fixable}`, noLunch);
-    expect(long.length / fixable).toBeLessThanOrEqual(0.1);
-    expect(noLunch.length / fixable).toBeLessThanOrEqual(0.1);
+    console.log(`over 8 h: ${long.length}/${limited}`, long);
+    expect(long.length / limited).toBeLessThanOrEqual(0.1);
   });
 });
 
@@ -227,7 +279,7 @@ describe("one-swap repair", () => {
       sessions,
       units: [{ unitId: "A", sessionIds: ["A"] }, { unitId: "B", sessionIds: ["B"] }],
       rooms: [room],
-      grid: { days: [0], start: 7 * 60, end: 10 * 60, blocked: [] },
+      grid: { days: [0], start: 7 * 60, end: 10 * 60, slotMinutes: 60, blocked: [] },
       pins: { P: { day: 0, start: 7 * 60, roomId: null } },
     };
     const result = expectSound(input);
@@ -237,14 +289,14 @@ describe("one-swap repair", () => {
     expect(at).toEqual({ P: 7, A: 9, B: 7 });
   });
 
-  it("splits a lecture's two meetings across different times when no same-time pair fits", () => {
+  it("places a lecture's meetings at different times when no shared time is free", () => {
     const meeting = (m: number): Session => ({ ...make(`L|lec${m}`, "S1", 90, false), entryId: "L", meeting: m, meetings: 2, unitId: "L" });
     const sessions = [make("P1", "S1", 90, false), make("P2", "S1", 90, false), meeting(1), meeting(2)];
     const input: ScheduleInput = {
       sessions,
       units: [{ unitId: "L", sessionIds: ["L|lec1", "L|lec2"] }],
       rooms: [room],
-      grid: { days: [0, 3], start: 7 * 60, end: 10 * 60, blocked: [] },
+      grid: { days: [0, 3], start: 7 * 60, end: 10 * 60, slotMinutes: 90, blocked: [] },
       pins: { P1: { day: 0, start: 7 * 60, roomId: null }, P2: { day: 3, start: 8.5 * 60, roomId: null } },
     };
     const result = expectSound(input);
@@ -256,13 +308,65 @@ describe("one-swap repair", () => {
     ]);
   });
 
+  it("keeps a lecture's meetings on one day only as a back-to-back run in one room", () => {
+    const rooms: Room[] = [room, { ...room, id: "room:r2", name: "R2" }];
+    const meeting = (m: number): Session => ({ ...make(`L|lec${m}`, "S1", 90, true), entryId: "L", meeting: m, meetings: 3, unitId: "L" });
+    const sessions = [make("P", "S1", 90, false), meeting(1), meeting(2), meeting(3)];
+    const input: ScheduleInput = {
+      sessions,
+      units: [{ unitId: "L", sessionIds: ["L|lec1", "L|lec2", "L|lec3"] }],
+      rooms,
+      grid: { days: [0], start: 7.5 * 60, end: 21 * 60, slotMinutes: 90, blocked: [] },
+      pins: { P: { day: 0, start: 12 * 60, roomId: null } },
+    };
+    const result = expectSound(input);
+    expect(result.unplaced).toEqual([]);
+    const { patterns, broken } = meetingPatterns(sessions, result.placements);
+    expect(broken).toEqual([]);
+    expect(patterns.get("S1|L")).toBe("3");
+  });
+
+  it("explains a meeting whose only free times break the same-day rule", () => {
+    const meeting = (m: number): Session => ({ ...make(`L|lec${m}`, "S1", 90, true), code: "CM011", entryId: "L", meeting: m, meetings: 2, unitId: "L" });
+    const blocked = [9, 12, 15, 18].map((h) => ({ day: 0, start: h * 60, end: h * 60 + 90 }));
+    const input: ScheduleInput = {
+      sessions: [meeting(1), meeting(2)],
+      units: [{ unitId: "L", sessionIds: ["L|lec1", "L|lec2"] }],
+      rooms: [room],
+      grid: { ...DEFAULT_SETUP.grid, days: [0], blocked },
+      pins: {},
+    };
+    const result = expectSound(input);
+    expect(result.placements.map((p) => p.sessionId)).toEqual(["L|lec1"]);
+    expect(result.unplaced).toEqual([
+      {
+        sessionId: "L|lec2",
+        reason:
+          "CM011 for S1 already meets on Monday, and its other free times there are not right next to that meeting in the same room. Two meetings of one lecture can share a day only back to back in the same room.",
+        fixes: ["Add another teaching day", "Free the period next to its other meeting", "Lower the priority of S1's other classes"],
+      },
+    ]);
+  });
+
+  it("reports a pin that is not at the start of a period", () => {
+    const input: ScheduleInput = {
+      sessions: [make("A", "S1", 90, false)],
+      units: [{ unitId: "A", sessionIds: ["A"] }],
+      rooms: [room],
+      grid: DEFAULT_SETUP.grid,
+      pins: { A: { day: 0, start: 8 * 60, roomId: null } },
+    };
+    const result = schedule(input);
+    expect(result.unplaced[0]!.reason).toBe("Pinned to Mon 8:00–9:30, but that time is not at the start of a period.");
+  });
+
   it("gives up and explains when no single move helps", () => {
     const sessions = [make("P", "S1", 60, false), make("A", "S1", 60, true), make("B", "S2", 180, true)];
     const input: ScheduleInput = {
       sessions,
       units: [{ unitId: "A", sessionIds: ["A"] }, { unitId: "B", sessionIds: ["B"] }],
       rooms: [room],
-      grid: { days: [0], start: 7 * 60, end: 10 * 60, blocked: [] },
+      grid: { days: [0], start: 7 * 60, end: 10 * 60, slotMinutes: 60, blocked: [] },
       pins: { P: { day: 0, start: 7 * 60, roomId: null } },
     };
     const result = expectSound(input);

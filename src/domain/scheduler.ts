@@ -1,6 +1,6 @@
 import type { Session } from "./sessions";
-import { formatClock, formatHoursInWords, roomTypeLabel, SLOT_MINUTES, type Grid, type Room } from "./setup";
-import { describeSlot, type Placement } from "./validate";
+import { DAY_LONG_NAMES, formatClock, formatHoursInWords, gridSlots, roomTypeLabel, type Grid, type Room } from "./setup";
+import { describeSlot, lectureKey, SAME_DAY_RULE, sameDayBreaks, type Placement } from "./validate";
 
 export type { Placement };
 
@@ -34,15 +34,12 @@ export interface ScheduleResult {
 export const PREFERENCES = {
   maxDayMinutes: 8 * 60,
   maxGapMinutes: 3 * 60,
-  lunchFrom: 11 * 60,
-  lunchTo: 14 * 60,
-  lunchMinutes: 60,
+  longLabPeriods: 4,
 } as const;
 
 const PENALTY = {
   overloadPerHour: 10,
   gapPerHour: 5,
-  noLunch: 4,
   dayLoadPerHour: 0.15,
   sharedCourseOverlap: 3,
   otherBuilding: 2,
@@ -50,7 +47,6 @@ const PENALTY = {
   labFarFromLecture: 6,
   nonStandardMeetingDays: 1,
   consecutiveMeetingDays: 6,
-  sameDayMeetings: 12,
   spareSeat: 0.005,
 } as const;
 
@@ -82,7 +78,6 @@ interface Rec extends Add {
 
 interface Cand {
   adds: Add[];
-  extra: number;
   pen: number;
 }
 
@@ -107,17 +102,18 @@ function roomWord(type: Session["roomType"]): string {
 export function schedule(input: ScheduleInput): ScheduleResult {
   const t0 = performance.now();
   const { sessions, rooms, grid, pins } = input;
-  const S = Math.max(0, Math.round((grid.end - grid.start) / SLOT_MINUTES));
+  const slot = grid.slotMinutes;
+  const S = gridSlots(grid);
   const days = [...new Set(grid.days)].filter((d) => d >= 0 && d < DAYS).sort((a, b) => a - b);
-  const slotOf = (minute: number) => Math.round((minute - grid.start) / SLOT_MINUTES);
+  const slotOf = (minute: number) => Math.round((minute - grid.start) / slot);
 
   const gridBlocked = new Uint8Array(DAYS * S);
   const markBlocked = (arr: Uint8Array | Int32Array, blocks: Grid["blocked"], value: number) => {
     for (const b of blocks) {
       if (b.day < 0 || b.day >= DAYS) continue;
       for (let k = 0; k < S; k++) {
-        const from = grid.start + k * SLOT_MINUTES;
-        if (from < b.end && from + SLOT_MINUTES > b.start) arr[b.day * S + k] = value;
+        const from = grid.start + k * slot;
+        if (from < b.end && from + slot > b.start) arr[b.day * S + k] = value;
       }
     }
   };
@@ -161,25 +157,22 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     unitLists.push(members);
   }
 
-  const lectureKey = (s: Session) => `${s.sectionId}|${s.entryId}`;
   const lectureGroups = new Map<string, number[]>();
   sessions.forEach((s, k) => {
-    if (s.kind !== "lecture") return;
-    const list = lectureGroups.get(lectureKey(s)) ?? [];
-    list.push(k);
-    lectureGroups.set(lectureKey(s), list);
+    const key = lectureKey(s);
+    if (key) lectureGroups.set(key, [...(lectureGroups.get(key) ?? []), k]);
   });
 
   const infos: Info[] = sessions.map((s, k) => ({
     s,
-    len: Math.round(s.minutes / SLOT_MINUTES),
+    len: Math.max(1, Math.ceil(s.minutes / slot - 1e-9)),
     sec: occFor(sectionOcc, s.sectionId),
     inst: s.instructorId ? occFor(instructorOcc, s.instructorId) : null,
     rooms: s.getsRoom
       ? rooms.flatMap((r, ri) => (r.type === s.roomType && r.capacity >= s.students ? [ri] : []))
       : [],
     unit: unitOf[k]!,
-    siblings: s.kind === "lecture" ? (lectureGroups.get(lectureKey(s)) ?? []).filter((o) => o !== k) : [],
+    siblings: (lectureGroups.get(lectureKey(s) ?? "") ?? []).filter((o) => o !== k),
   }));
   const unitHasBoth = unitLists.map(
     (m) => m.some((k) => sessions[k]!.kind === "lecture") && m.some((k) => sessions[k]!.kind === "lab"),
@@ -205,45 +198,33 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     gridFree(base, inf.len) && free(inf.sec, base, inf.len) && (!inf.inst || free(inf.inst, base, inf.len));
 
   const scratch = new Uint8Array(S);
-  const gapSlots = PREFERENCES.maxGapMinutes / SLOT_MINUTES;
-  const maxDaySlots = PREFERENCES.maxDayMinutes / SLOT_MINUTES;
-  const lunchFrom = Math.max(0, slotOf(PREFERENCES.lunchFrom));
-  const lunchTo = Math.min(S, slotOf(PREFERENCES.lunchTo));
-  const lunchSlots = PREFERENCES.lunchMinutes / SLOT_MINUTES;
-  const perSlotHour = SLOT_MINUTES / 60;
+  let scratchHasLongLab = false;
+  const perSlotHour = slot / 60;
+  const isLongLab = (inf: Info) => inf.s.kind === "lab" && inf.len >= PREFERENCES.longLabPeriods;
 
   const scoreScratch = () => {
     let load = 0;
-    let gap = 0;
+    let gapMinutes = 0;
     let last = -1;
     for (let k = 0; k < S; k++) {
       if (!scratch[k]) continue;
       load++;
-      if (last >= 0 && k - last - 1 > gapSlots) gap += k - last - 1 - gapSlots;
+      if (last >= 0) gapMinutes += Math.max(0, (k - last - 1) * slot - PREFERENCES.maxGapMinutes);
       last = k;
     }
-    let p = Math.max(0, load - maxDaySlots) * perSlotHour * PENALTY.overloadPerHour + gap * perSlotHour * PENALTY.gapPerHour;
-    if (lunchFrom < lunchTo) {
-      let any = false;
-      let run = 0;
-      let best = 0;
-      for (let k = lunchFrom; k < lunchTo; k++) {
-        if (scratch[k]) {
-          any = true;
-          run = 0;
-        } else best = Math.max(best, ++run);
-      }
-      if (any && best < lunchSlots) p += PENALTY.noLunch;
-    }
-    return p;
+    const overMinutes = scratchHasLongLab ? 0 : Math.max(0, load * slot - PREFERENCES.maxDayMinutes);
+    return (overMinutes / 60) * PENALTY.overloadPerHour + (gapMinutes / 60) * PENALTY.gapPerHour;
   };
 
   const fillScratch = (sec: Int32Array, day: number) => {
     const base = day * S;
     let load = 0;
+    scratchHasLongLab = false;
     for (let k = 0; k < S; k++) {
-      scratch[k] = sec[base + k]! > 0 ? 1 : 0;
+      const v = sec[base + k]!;
+      scratch[k] = v > 0 ? 1 : 0;
       load += scratch[k]!;
+      if (v > 0 && isLongLab(infos[recs[v - 1]!.i]!)) scratchHasLongLab = true;
     }
     return load;
   };
@@ -267,8 +248,9 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     fillScratch(sec, day);
     for (const a of adds) {
       if (a.day !== day) continue;
-      const len = infos[a.i]!.len;
-      for (let k = a.slot; k < a.slot + len; k++) scratch[k] = 1;
+      const inf = infos[a.i]!;
+      for (let k = a.slot; k < a.slot + inf.len; k++) scratch[k] = 1;
+      if (isLongLab(inf)) scratchHasLongLab = true;
     }
     return (
       scoreScratch() - before[day * 2]! + before[day * 2 + 1]! * perSlotHour * PENALTY.dayLoadPerHour
@@ -299,11 +281,40 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     return p;
   };
 
-  const meetingDaysPenalty = (d1: number, d2: number) => {
-    const [a, b] = d1 < d2 ? [d1, d2] : [d2, d1];
-    if (a === b) return PENALTY.sameDayMeetings;
-    if (b - a === 1) return PENALTY.consecutiveMeetingDays;
-    return STANDARD_DAY_PAIRS.has(`${a}-${b}`) ? 0 : PENALTY.nonStandardMeetingDays;
+  const meetingPenalty = (x: Add, y: Add) => {
+    const [a, b] = x.day < y.day ? [x.day, y.day] : [y.day, x.day];
+    if (a === b) return 0;
+    const split = x.room >= 0 && y.room >= 0 && x.room !== y.room ? PENALTY.splitRooms : 0;
+    if (b - a === 1) return PENALTY.consecutiveMeetingDays + split;
+    return (STANDARD_DAY_PAIRS.has(`${a}-${b}`) ? 0 : PENALTY.nonStandardMeetingDays) + split;
+  };
+
+  const siblingAt = (sib: number, adds: readonly Add[]): Add | null => {
+    const proposed = adds.find((x) => x.i === sib);
+    if (proposed) return proposed;
+    const id = placedBy[sib]!;
+    return id >= 0 ? recs[id]! : null;
+  };
+
+  const span = (a: Add) => ({ day: a.day, start: a.slot, end: a.slot + infos[a.i]!.len, room: a.room, i: a.i });
+
+  const sameDayClash = (a: Add, adds: readonly Add[]) => {
+    const sameDay = [span(a)];
+    for (const sib of infos[a.i]!.siblings) {
+      const at = siblingAt(sib, adds);
+      if (at && at.day === a.day) sameDay.push(span(at));
+    }
+    return sameDay.length > 1 && sameDayBreaks(sameDay).length > 0 ? sameDay.filter((m) => m.i !== a.i) : null;
+  };
+
+  const meetingsFit = (adds: readonly Add[]) => adds.every((a) => sameDayClash(a, adds) === null);
+
+  const sameDayRoom = (inf: Info, day: number) => {
+    for (const sib of inf.siblings) {
+      const id = placedBy[sib]!;
+      if (id >= 0 && recs[id]!.day === day) return recs[id]!.room;
+    }
+    return null;
   };
 
   const penaltyFor = (adds: readonly Add[]) => {
@@ -332,11 +343,11 @@ export function schedule(input: ScheduleInput): ScheduleResult {
       for (const sib of inf.siblings) {
         const proposed = adds.find((x) => x.i === sib);
         if (proposed) {
-          if (sib > a.i) p += meetingDaysPenalty(proposed.day, a.day);
+          if (sib > a.i) p += meetingPenalty(proposed, a);
           continue;
         }
         const id = placedBy[sib]!;
-        if (id >= 0) p += meetingDaysPenalty(recs[id]!.day, a.day);
+        if (id >= 0) p += meetingPenalty(recs[id]!, a);
       }
     }
     if (unitHasBoth[first.unit]) {
@@ -375,61 +386,27 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     return best;
   };
 
-  const singleCands = (i: number): Cand[] => {
+  const candsFor = (g: Group): Cand[] => {
+    const i = g[0]!;
     const inf = infos[i]!;
     const out: Cand[] = [];
     for (const day of days) {
+      const fixedRoom = sameDayRoom(inf, day);
       for (let st = 0; st + inf.len <= S; st++) {
         const base = day * S + st;
         if (!sectionFree(inf, base)) continue;
         let room = -1;
         if (inf.s.getsRoom) {
-          room = bestRoom(inf, [base]);
-          if (room < 0) continue;
+          room = fixedRoom ?? bestRoom(inf, [base]);
+          if (room < 0 || !free(roomOcc[room]!, base, inf.len)) continue;
         }
         const adds = [{ i, day, slot: st, room }];
-        out.push({ adds, extra: 0, pen: penaltyFor(adds) });
+        if (!meetingsFit(adds)) continue;
+        out.push({ adds, pen: penaltyFor(adds) });
       }
     }
     return out;
   };
-
-  const pairedCands = (i1: number, i2: number): Cand[] => {
-    const inf = infos[i1]!;
-    const out: Cand[] = [];
-    for (let x = 0; x < days.length; x++) {
-      for (let y = x + 1; y < days.length; y++) {
-        const d1 = days[x]!;
-        const d2 = days[y]!;
-        for (let st = 0; st + inf.len <= S; st++) {
-          const b1 = d1 * S + st;
-          const b2 = d2 * S + st;
-          if (!sectionFree(inf, b1) || !sectionFree(inf, b2)) continue;
-          let r1 = -1;
-          let r2 = -1;
-          let extra = 0;
-          if (inf.s.getsRoom) {
-            r1 = bestRoom(inf, [b1, b2]);
-            r2 = r1;
-            if (r1 < 0) {
-              r1 = bestRoom(inf, [b1]);
-              r2 = bestRoom(inf, [b2]);
-              if (r1 < 0 || r2 < 0) continue;
-              extra += PENALTY.splitRooms;
-            }
-          }
-          const adds = [
-            { i: i1, day: d1, slot: st, room: r1 },
-            { i: i2, day: d2, slot: st, room: r2 },
-          ];
-          out.push({ adds, extra, pen: penaltyFor(adds) + extra });
-        }
-      }
-    }
-    return out;
-  };
-
-  const candsFor = (g: Group) => (g.length === 2 ? pairedCands(g[0]!, g[1]!) : singleCands(g[0]!));
 
   const commit = (a: Add, pinned: boolean) => {
     const id = recs.length;
@@ -500,7 +477,8 @@ export function schedule(input: ScheduleInput): ScheduleResult {
         for (const b of B.slice(0, COMBO_BEAM)) {
           if (overlapsAdds(a.adds, b.adds)) continue;
           const adds = [...a.adds, ...b.adds];
-          const pen = penaltyFor(adds) + a.extra + b.extra;
+          if (!meetingsFit(adds)) continue;
+          const pen = penaltyFor(adds);
           if (pen < bestPen) {
             best = adds;
             bestPen = pen;
@@ -510,7 +488,7 @@ export function schedule(input: ScheduleInput): ScheduleResult {
       if (!best) {
         for (const a of A) {
           for (const b of B) {
-            if (a.pen + b.pen >= bestPen || overlapsAdds(a.adds, b.adds)) continue;
+            if (a.pen + b.pen >= bestPen || overlapsAdds(a.adds, b.adds) || !meetingsFit([...a.adds, ...b.adds])) continue;
             best = [...a.adds, ...b.adds];
             bestPen = a.pen + b.pen;
           }
@@ -531,21 +509,7 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     return true;
   };
 
-  const groupsOf = (members: readonly number[]): Group[] => {
-    const groups: Group[] = [];
-    const seen = new Set<number>();
-    for (const k of members) {
-      if (seen.has(k)) continue;
-      seen.add(k);
-      const inf = infos[k]!;
-      const sib = inf.siblings.find((o) => members.includes(o) && !seen.has(o));
-      if (inf.s.kind === "lecture" && inf.siblings.length === 1 && sib !== undefined) {
-        seen.add(sib);
-        groups.push([k, sib]);
-      } else groups.push([k]);
-    }
-    return groups;
-  };
+  const groupsOf = (members: readonly number[]): Group[] => members.map((k) => [k]);
 
   const blockersIn = (arr: Int32Array, base: number, len: number, into: number[]) => {
     for (let k = 0; k < len; k++) {
@@ -564,10 +528,9 @@ export function schedule(input: ScheduleInput): ScheduleResult {
   const relaxedCands = (g: Group): { adds: Add[]; blocker: number; pen: number }[] => {
     const inf = infos[g[0]!]!;
     const out: { adds: Add[]; blocker: number; pen: number }[] = [];
-    const dayLists: number[][] = g.length === 2 ? days.flatMap((d1, x) => days.slice(x + 1).map((d2) => [d1, d2])) : days.map((d) => [d]);
-    for (const dl of dayLists) {
+    for (const day of days) {
       for (let st = 0; st + inf.len <= S; st++) {
-        const bases = dl.map((d) => d * S + st);
+        const bases = [day * S + st];
         const sectionBlockers: number[] = [];
         if (!bases.every((b) => gridFree(b, inf.len) && blockersIn(inf.sec, b, inf.len, sectionBlockers))) continue;
         if (inf.inst && !bases.every((b) => blockersIn(inf.inst!, b, inf.len, sectionBlockers))) continue;
@@ -576,7 +539,8 @@ export function schedule(input: ScheduleInput): ScheduleResult {
           const blockers = [...sectionBlockers];
           if (r >= 0 && !bases.every((b) => blockersIn(roomOcc[r]!, b, inf.len, blockers))) continue;
           if (blockers.length !== 1 || blockers[0] === inf.unit) continue;
-          const adds = g.map((k, n) => ({ i: k, day: dl[n]!, slot: st, room: r }));
+          const adds = [{ i: g[0]!, day, slot: st, room: r }];
+          if (!meetingsFit(adds)) continue;
           out.push({ adds, blocker: blockers[0]!, pen: penaltyFor(adds) });
         }
       }
@@ -617,7 +581,6 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     const dur = formatHoursInWords(s.minutes);
     const sec = s.sectionId;
     const word = roomWord(s.roomType);
-    const paired = g.length === 2;
     if (days.length === 0) return { reason: "No teaching days are selected.", fixes: ["Choose teaching days on the Setup screen"] };
     if (inf.len > S) {
       return {
@@ -641,26 +604,40 @@ export function schedule(input: ScheduleInput): ScheduleResult {
         };
       }
     }
-    const dayLists: number[][] = paired ? days.flatMap((d1, x) => days.slice(x + 1).map((d2) => [d1, d2])) : days.map((d) => [d]);
     let sectionWindows = 0;
     let roomWindows = 0;
-    for (const dl of dayLists) {
+    const ruleDays = new Set<number>();
+    let fitWindows = 0;
+    for (const day of days) {
       for (let st = 0; st + inf.len <= S; st++) {
-        const bases = dl.map((d) => d * S + st);
-        if (bases.every((b) => sectionFree(inf, b))) sectionWindows++;
-        if (s.getsRoom && bases.every((b) => gridFree(b, inf.len)) && inf.rooms.some((r) => bases.every((b) => free(roomOcc[r]!, b, inf.len)))) roomWindows++;
+        const bases = [day * S + st];
+        const sectionOpen = bases.every((b) => sectionFree(inf, b));
+        if (sectionOpen) sectionWindows++;
+        const openRooms = s.getsRoom && bases.every((b) => gridFree(b, inf.len)) ? inf.rooms.filter((r) => bases.every((b) => free(roomOcc[r]!, b, inf.len))) : [];
+        if (openRooms.length > 0) roomWindows++;
+        for (const room of sectionOpen ? (s.getsRoom ? openRooms : [-1]) : []) {
+          if (sameDayClash({ i: g[0]!, day, slot: st, room }, [])) ruleDays.add(day);
+          else fitWindows++;
+        }
       }
     }
     const others = s.kind === "lab" ? "labs" : "classes";
+    if (ruleDays.size > 0 && fitWindows === 0) {
+      const dayList = [...ruleDays].map((d) => DAY_LONG_NAMES[d]).join(" and ");
+      return {
+        reason: `${s.code} for ${sec} already meets on ${dayList}, and its other free times there are not right next to that meeting in the same room. Two meetings of one lecture can share a day only back to back in the same room.`,
+        fixes: ["Add another teaching day", "Free the period next to its other meeting", `Lower the priority of ${sec}'s other ${others}`],
+      };
+    }
     if (sectionWindows === 0) {
       return {
-        reason: `${sec} has no ${dur} free in a row${paired ? " at the same time on two different days" : " on any day"}.`,
+        reason: `${sec} has no ${dur} free in a row on any day.`,
         fixes: ["Add an evening slot or another teaching day", `Lower the priority of ${sec}'s other ${others}`],
       };
     }
     if (s.getsRoom && roomWindows === 0) {
       return {
-        reason: `No ${word} has ${dur} free in a row${paired ? " at the same time on two different days" : ""}.`,
+        reason: `No ${word} has ${dur} free in a row.`,
         fixes: [`Add ${withArticle(s.kind === "lab" ? "lab" : word)}`, "Add an evening slot", `Lower the priority of other ${word} sessions`],
       };
     }
@@ -681,7 +658,7 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     const s = inf.s;
     const st = slotOf(pin.start);
     if (!days.includes(pin.day)) return { add: null, problem: "that day is not a teaching day" };
-    if ((pin.start - grid.start) % SLOT_MINUTES !== 0) return { add: null, problem: "that time is off the 15-minute grid" };
+    if ((pin.start - grid.start) % slot !== 0) return { add: null, problem: "that time is not at the start of a period" };
     if (st < 0 || st + inf.len > S) return { add: null, problem: "that is outside the teaching day" };
     const base = pin.day * S + st;
     if (!gridFree(base, inf.len)) return { add: null, problem: "that time is blocked" };
@@ -698,11 +675,19 @@ export function schedule(input: ScheduleInput): ScheduleResult {
       const c = clashWith(inf.inst);
       if (c) return { add: null, problem: `its instructor already teaches ${c} then` };
     }
-    if (!s.getsRoom) return { add: { i: k, day: pin.day, slot: st, room: -1 }, problem: null };
+    const placed = (room: number): { add: Add | null; problem: string | null } => {
+      const add = { i: k, day: pin.day, slot: st, room };
+      const others = sameDayClash(add, []);
+      if (!others) return { add, problem: null };
+      const times = others.map((m) => formatClock(grid.start + m.start * slot)).join(" and ");
+      return { add: null, problem: `${s.code} already meets on ${DAY_LONG_NAMES[pin.day]} at ${times}, and ${SAME_DAY_RULE}` };
+    };
+    if (!s.getsRoom) return placed(-1);
     const word = roomWord(s.roomType);
     if (pin.roomId === null) {
-      const r = bestRoom(inf, [base]);
-      return r < 0 ? { add: null, problem: `no ${word} is free then` } : { add: { i: k, day: pin.day, slot: st, room: r }, problem: null };
+      const same = sameDayRoom(inf, pin.day);
+      const r = same !== null && free(roomOcc[same]!, base, inf.len) ? same : bestRoom(inf, [base]);
+      return r < 0 ? { add: null, problem: `no ${word} is free then` } : placed(r);
     }
     const r = roomIndex.get(pin.roomId);
     if (r === undefined) return { add: null, problem: "its room is no longer in the room list" };
@@ -712,7 +697,7 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     for (let n = 0; n < inf.len; n++) if (roomOcc[r]![base + n] === -1) return { add: null, problem: `${room.name} is blocked then` };
     const roomClash = clashWith(roomOcc[r]!);
     if (roomClash) return { add: null, problem: `${room.name} already has ${roomClash} then` };
-    return { add: { i: k, day: pin.day, slot: st, room: r }, problem: null };
+    return placed(r);
   };
 
   sessions.forEach((s, k) => {
@@ -739,12 +724,6 @@ export function schedule(input: ScheduleInput): ScheduleResult {
         swaps++;
         continue;
       }
-      if (g.length === 2) {
-        // No same-time pair fits: place the two meetings at different times instead.
-        if (placeGroups([[g[0]!], [g[1]!]])) continue;
-        for (const k of g) if (!placeGroups([[k]])) unplaced.set(k, diagnose([k]));
-        continue;
-      }
       const why = diagnose(g);
       for (const k of g) unplaced.set(k, why);
     }
@@ -759,7 +738,7 @@ export function schedule(input: ScheduleInput): ScheduleResult {
       placements.push({
         sessionId: s.id,
         day: r.day,
-        start: grid.start + r.slot * SLOT_MINUTES,
+        start: grid.start + r.slot * slot,
         roomId: r.room >= 0 ? rooms[r.room]!.id : null,
         pinned: r.pinned,
       });

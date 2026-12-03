@@ -1,6 +1,6 @@
 import type { Session } from "./sessions";
-import { roomTypeLabel, type Grid, type Room } from "./setup";
-import { validateTimetable, type Placement, type Violation } from "./validate";
+import { DAY_LONG_NAMES, formatClock, roomTypeLabel, type Grid, type Room } from "./setup";
+import { lectureKey, SAME_DAY_RULE, validateTimetable, type Placement, type Violation } from "./validate";
 
 export interface MoveTarget {
   day: number;
@@ -37,12 +37,18 @@ export function checkMove(
       return o !== undefined && p.start < end && p.start + o.minutes > target.start;
     });
   const fits = (room: Room) => room.type === s.roomType && room.capacity >= s.students;
+  const lecture = lectureKey(s);
+  const sibling = (p: Placement) => {
+    const o = byId.get(p.sessionId);
+    return lecture !== null && o !== undefined && lectureKey(o) === lecture;
+  };
 
   let roomId: string | null = null;
   if (s.getsRoom) {
     if (target.roomId !== undefined) roomId = target.roomId;
     else {
-      const keep = rooms.find((r) => r.id === current?.roomId);
+      const sameDay = others.find((p) => p.day === target.day && sibling(p));
+      const keep = rooms.find((r) => r.id === (sameDay ?? current)?.roomId);
       if (keep && fits(keep) && !roomBusy(keep)) roomId = keep.id;
       else {
         const alt = rooms
@@ -74,12 +80,27 @@ export function checkMove(
         return `${room?.name ?? "The room"} is blocked then.`;
       case "missing-room":
         return `No ${roomTypeLabel(s.roomType).toLowerCase()} is free then.`;
+      case "same-day-meetings": {
+        const day = DAY_LONG_NAMES[target.day];
+        const times = others
+          .filter((p) => v.sessionIds.includes(p.sessionId))
+          .map((p) => formatClock(p.start))
+          .join(" and ");
+        return v.sessionIds.includes(sessionId)
+          ? `${s.code} already meets on ${day} at ${times}; ${SAME_DAY_RULE}.`
+          : `Its other ${s.code} meetings on ${DAY_LONG_NAMES[current!.day]} at ${times} would no longer be back to back; ${SAME_DAY_RULE}.`;
+      }
       default:
         return v.message;
     }
   };
+  const leftBehind = (v: Violation) =>
+    v.rule === "same-day-meetings" &&
+    current !== undefined &&
+    current.day !== target.day &&
+    others.some((p) => v.sessionIds.includes(p.sessionId) && p.day === current.day && sibling(p));
   const problems = validateTimetable(sessions, rooms, grid, [...others, placement])
-    .filter((v) => v.sessionIds.includes(sessionId))
+    .filter((v) => v.sessionIds.includes(sessionId) || leftBehind(v))
     .map(describe);
   return { ok: problems.length === 0, placement, problems: [...new Set(problems)] };
 }

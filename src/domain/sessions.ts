@@ -2,6 +2,7 @@ import {
   BS_PROGRAMS,
   findLectureLabPairs,
   GRADUATE_PROGRAMS,
+  periodsFor,
   type Curriculum,
   type CurriculumEntry,
   type NoClassroomReason,
@@ -10,7 +11,6 @@ import {
   formatDuration,
   guessLabRoomType,
   sectionPlan,
-  SLOT_MINUTES,
   versionFor,
   YEAR_LEVELS,
   type RoomType,
@@ -83,15 +83,6 @@ const NO_CLASSROOM_REASON: Record<NoClassroomReason, string> = {
 
 const PROGRAM_ORDER: readonly string[] = [...BS_PROGRAMS, ...GRADUATE_PROGRAMS];
 
-export function roundUpToSlot(minutes: number): number {
-  return Math.ceil(minutes / SLOT_MINUTES - 1e-9) * SLOT_MINUTES;
-}
-
-export function lectureMeetings(hours: number): { meetings: number; minutes: number } {
-  const meetings = hours <= 2 ? 1 : 2;
-  return { meetings, minutes: roundUpToSlot((hours * 60) / meetings) };
-}
-
 function sectionLetter(i: number): string {
   return i < 26 ? String.fromCharCode(65 + i) : `S${i + 1}`;
 }
@@ -106,10 +97,11 @@ function resolveElective(entry: CurriculumEntry, curriculum: Curriculum, choices
   return { ...entry, code: pick.code, title: pick.title, department: pick.department, owners: pick.owners };
 }
 
-function roundingNote(hours: number, meetings: number, minutes: number): string | null {
-  if (Math.abs(meetings * minutes - hours * 60) < 1e-6) return null;
-  const each = meetings === 1 ? formatDuration(minutes) : `${meetings} × ${formatDuration(minutes)}`;
-  return `${hours} h a week rounded up to ${each}`;
+function roundingNote(hours: number, periods: number, slotMinutes: number): string | null {
+  const total = periods * slotMinutes;
+  if (Math.abs(total - hours * 60) < 1e-6) return null;
+  const count = `${periods} ${periods === 1 ? "period" : "periods"}`;
+  return `${hours} h a week rounded ${total > hours * 60 ? "up" : "down"} to ${formatDuration(total)} (${count})`;
 }
 
 export function buildTerm({ curriculum, setup, includedPrograms, electiveChoices }: TermInputs): TermPlan {
@@ -177,8 +169,9 @@ export function buildTerm({ curriculum, setup, includedPrograms, electiveChoices
             students,
             instructorId: null,
           };
+          const slot = setup.grid.slotMinutes;
           if (e.lecHours > 0) {
-            const { meetings, minutes } = lectureMeetings(e.lecHours);
+            const meetings = periodsFor(e.lecHours, slot);
             for (let m = 1; m <= meetings; m++) {
               sessions.push({
                 ...base,
@@ -186,16 +179,16 @@ export function buildTerm({ curriculum, setup, includedPrograms, electiveChoices
                 kind: "lecture",
                 meeting: m,
                 meetings,
-                minutes,
+                minutes: slot,
                 weeklyHours: e.lecHours,
-                roundingNote: roundingNote(e.lecHours, meetings, minutes),
+                roundingNote: roundingNote(e.lecHours, meetings, slot),
                 roomType: "lecture",
                 roomTypeNote: "lecture",
               });
             }
           }
           if (e.labHours > 0) {
-            const minutes = roundUpToSlot(e.labHours * 60);
+            const periods = periodsFor(e.labHours, slot);
             const override = setup.roomTypeOverrides[e.code];
             const guess = guessLabRoomType(e);
             sessions.push({
@@ -204,9 +197,9 @@ export function buildTerm({ curriculum, setup, includedPrograms, electiveChoices
               kind: "lab",
               meeting: 1,
               meetings: 1,
-              minutes,
+              minutes: periods * slot,
               weeklyHours: e.labHours,
-              roundingNote: roundingNote(e.labHours, 1, minutes),
+              roundingNote: roundingNote(e.labHours, periods, slot),
               roomType: override ?? guess.type,
               roomTypeNote: override ? "set by you" : `guessed: ${guess.reason}`,
             });

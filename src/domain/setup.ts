@@ -17,7 +17,6 @@ export function roomTypeLabel(type: RoomType): string {
 
 export const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 export const DAY_LONG_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
-export const SLOT_MINUTES = 15;
 
 export interface TimeBlock {
   day: number;
@@ -39,8 +38,11 @@ export interface Grid {
   days: number[];
   start: number;
   end: number;
+  slotMinutes: number;
   blocked: TimeBlock[];
 }
+
+export const DEFAULT_GRID: Grid = { days: [0, 1, 2, 3, 4, 5], start: 7 * 60 + 30, end: 21 * 60, slotMinutes: 90, blocked: [] };
 
 export interface CohortSections {
   count: number;
@@ -96,7 +98,7 @@ export const DEFAULT_SETUP: Setup = {
   sectionSize: 40,
   rooms: SAMPLE_ROOMS,
   roomTypeOverrides: {},
-  grid: { days: [0, 1, 2, 3, 4, 5], start: 7 * 60, end: 21 * 60, blocked: [] },
+  grid: DEFAULT_GRID,
   roomDepartments: ["MME"],
 };
 
@@ -254,15 +256,61 @@ export function roomsFromCsv(text: string): { rooms: Room[]; errors: string[] } 
 }
 
 export function gridSlots(grid: Grid): number {
-  return Math.max(0, Math.floor((grid.end - grid.start) / SLOT_MINUTES));
+  return Math.max(0, Math.floor((grid.end - grid.start) / grid.slotMinutes));
+}
+
+export function slotStarts(grid: Grid, minutes = grid.slotMinutes): number[] {
+  const len = Math.ceil(minutes / grid.slotMinutes - 1e-9);
+  return Array.from({ length: Math.max(0, gridSlots(grid) - len + 1) }, (_, k) => grid.start + k * grid.slotMinutes);
+}
+
+export function dayStartChoices(slotMinutes: number): number[] {
+  const out: number[] = [];
+  for (let t = DEFAULT_GRID.start; t + slotMinutes <= DEFAULT_GRID.end; t += slotMinutes) out.push(t);
+  return out;
+}
+
+export function dayEndChoices(start: number, slotMinutes: number): number[] {
+  const out: number[] = [];
+  for (let t = start + slotMinutes; t <= DEFAULT_GRID.end; t += slotMinutes) out.push(t);
+  return out;
+}
+
+export function snapDayEnd(start: number, end: number, slotMinutes: number): number {
+  const ends = dayEndChoices(start, slotMinutes);
+  return ends.filter((t) => t <= end).pop() ?? ends[0]!;
+}
+
+export function normalizeGrid(grid: Grid): Grid {
+  const starts = dayStartChoices(grid.slotMinutes);
+  const start = starts.reduce((best, t) => (Math.abs(t - grid.start) < Math.abs(best - grid.start) ? t : best), starts[0]!);
+  return { ...grid, start, end: snapDayEnd(start, grid.end, grid.slotMinutes) };
+}
+
+export function periodMarks(grid: Grid): number[] {
+  const n = gridSlots(grid);
+  return n === 0 ? [] : Array.from({ length: n + 1 }, (_, k) => grid.start + k * grid.slotMinutes);
+}
+
+export function periodBlocks(grid: Grid, blocks: readonly TimeBlock[]): TimeBlock[] {
+  const out: TimeBlock[] = [];
+  for (const day of [...new Set(blocks.map((b) => b.day))].sort((a, b) => a - b)) {
+    for (const t of slotStarts(grid)) {
+      if (!blocks.some((b) => b.day === day && t < b.end && t + grid.slotMinutes > b.start)) continue;
+      const last = out[out.length - 1];
+      if (last && last.day === day && last.end === t) last.end = t + grid.slotMinutes;
+      else out.push({ day, start: t, end: t + grid.slotMinutes });
+    }
+  }
+  return out;
 }
 
 export function openMinutesPerWeek(grid: Grid, extraBlocked: readonly TimeBlock[] = []): number {
   let total = 0;
   for (const day of grid.days) {
-    for (let t = grid.start; t < grid.end; t += SLOT_MINUTES) {
-      const blocked = [...grid.blocked, ...extraBlocked].some((b) => b.day === day && t < b.end && t + SLOT_MINUTES > b.start);
-      if (!blocked) total += SLOT_MINUTES;
+    for (const t of slotStarts(grid)) {
+      const blocked = [...grid.blocked, ...extraBlocked].some((b) => b.day === day && t < b.end && t + grid.slotMinutes > b.start);
+      if (!blocked) total += grid.slotMinutes;
     }
   }
   return total;

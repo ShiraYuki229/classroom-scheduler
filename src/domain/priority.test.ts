@@ -24,7 +24,7 @@ describe("priority factors on known courses", () => {
   it("scores PHY104L high on room scarcity", () => {
     const phy = order1.scored.filter((s) => s.session.code === "PHY104L");
     expect(phy.length).toBe(3);
-    for (const s of phy) expect(s.factors.scarcity).toBeGreaterThan(0.7);
+    for (const s of phy) expect(s.factors.scarcity).toBeCloseTo(540 / 4860 / (810 / 4860), 5);
     const lectures = order1.scored.filter((s) => s.session.roomType === "lecture");
     expect(Math.max(...lectures.map((s) => s.factors.scarcity))).toBeLessThan(0.01);
   });

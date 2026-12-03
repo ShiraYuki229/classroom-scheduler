@@ -58,7 +58,7 @@ const phases = {
       "elective-placeholders": "8",
       "elective-pool": "18",
       "no-classroom": "20",
-      "off-grid-hours": "108",
+      "off-grid-hours": "531",
       "title-variants": "26",
       "stray-spaces": "1,253",
     };
@@ -83,7 +83,7 @@ const phases = {
   async phase2(browser) {
     const { context, page, errors } = await freshPage(browser);
     await page.getByRole("tab", { name: /Setup/ }).click();
-    const expectedCounts = { "BSME 1-A": 13, "BSME 2-A": 14, "BSMFGE 4-A": 13, "BSNRGE 4-A": 2 };
+    const expectedCounts = { "BSME 1-A": 17, "BSME 2-A": 14, "BSMFGE 4-A": 14, "BSNRGE 4-A": 2 };
     for (const [id, n] of Object.entries(expectedCounts)) {
       const text = await page.getByTestId(`section-count-${id}`).textContent();
       check(`phase2: ${id} shows ${n} sessions in Term 1`, text === `${id}: ${n} sessions`, text ?? "");
@@ -250,14 +250,14 @@ const phases = {
     const sessionsOnGrid = () => page.locator('[data-testid="tt-grid"] [data-testid="tt-session"]').count();
 
     const first = await generate();
-    check("phase4: Term 2 generates with every session placed", first.placed === 143 && first.unplaced === 0, `${first.placed} placed, ${first.unplaced} unplaced`);
+    check("phase4: Term 2 generates with every session placed", first.placed === 166 && first.unplaced === 0, `${first.placed} placed, ${first.unplaced} unplaced`);
     check("phase4: the scheduler runs in a background worker", workers.some((u) => u.includes("scheduler.worker")), workers.join(", "));
     check("phase4: generation is under 2 seconds", first.ms < 2000, `${first.ms} ms`);
 
     await page.getByLabel("Section").selectOption("BSME 1-A");
     const bsme1a = await sessionsOnGrid();
     const summary = await page.getByTestId("tt-summary").textContent();
-    check("phase4: BSME 1-A grid shows all 13 of its Term 2 sessions", bsme1a === 13 && summary.startsWith("13 sessions"), `${bsme1a} on grid; ${summary}`);
+    check("phase4: BSME 1-A grid shows all 17 of its Term 2 sessions", bsme1a === 17 && summary.startsWith("17 sessions"), `${bsme1a} on grid; ${summary}`);
     check("phase4: BSME 1-A grid has no overlapping sessions", (await gridOverlaps()).length === 0);
     await page.locator('[data-testid="tt-grid"] [data-testid="tt-session"]').first().click();
     const details = await page.getByTestId("selected-card").textContent();
@@ -333,8 +333,9 @@ const phases = {
 
   async phase5(browser) {
     const { context, page, errors } = await freshPage(browser);
-    const SLOT_H = 11;
-    const DAY_START = 7 * 60;
+    const SLOT_H = 66;
+    const PERIOD = 90;
+    const DAY_START = 7 * 60 + 30;
     await page.getByRole("tab", { name: /Setup/ }).click();
     await page.getByLabel("Term", { exact: true }).selectOption("2");
     await page.getByRole("tab", { name: /Timetable/ }).click();
@@ -344,18 +345,18 @@ const phases = {
 
     const where = (id) =>
       page.evaluate(
-        ({ id, SLOT_H, DAY_START }) => {
+        ({ id, SLOT_H, PERIOD, DAY_START }) => {
           const el = document.querySelector(`[data-testid="tt-grid"] [data-session-id="${CSS.escape(id)}"]`);
           if (!el) return null;
           const top = parseFloat(el.style.top) - 1;
           return {
             day: Number(el.closest(".tt-col").dataset.day),
-            start: DAY_START + Math.round(top / SLOT_H) * 15,
-            minutes: Math.round((parseFloat(el.style.height) + 2) / SLOT_H) * 15,
+            start: DAY_START + Math.round(top / SLOT_H) * PERIOD,
+            minutes: Math.round((parseFloat(el.style.height) + 2) / SLOT_H) * PERIOD,
             pinned: Boolean(el.querySelector(".pin")),
           };
         },
-        { id, SLOT_H, DAY_START },
+        { id, SLOT_H, PERIOD, DAY_START },
       );
     const sessions = await page.locator('[data-testid="tt-grid"] [data-testid="tt-session"]').evaluateAll((els) => els.map((e) => e.dataset.sessionId));
     const all = Object.fromEntries(await Promise.all(sessions.map(async (id) => [id, await where(id)])));
@@ -371,7 +372,7 @@ const phases = {
     const hoverSlot = async (day, start) => {
       const col = await columnBox(day);
       const x = col.x + col.width / 2;
-      const y = col.y + ((start - DAY_START) / 15) * SLOT_H + 4;
+      const y = col.y + ((start - DAY_START) / PERIOD) * SLOT_H + 4;
       await page.mouse.move(x, y, { steps: 8 });
       // Chrome coalesces back-to-back dragover events, so settle at the target with spaced-out moves.
       for (const dx of [1, 0]) {
@@ -401,10 +402,11 @@ const phases = {
 
     const busyIn = (day, start, minutes) =>
       Object.entries(all).some(([id, p]) => id !== lecture && p.day === day && p.start < start + minutes && start < p.start + p.minutes);
+    const meetsOn = (day) => Object.entries(all).some(([id, p]) => id !== lecture && id.startsWith(lecture.replace(/lec1$/, "")) && p.day === day);
     let free = null;
     for (const day of [3, 1, 4, 0, 2, 5]) {
-      for (const start of [17 * 60, 18 * 60, 16 * 60]) {
-        if (!free && start + before.minutes <= 21 * 60 && !busyIn(day, start, before.minutes) && day !== before.day) free = { day, start };
+      for (const start of [16.5 * 60, 18 * 60, 15 * 60]) {
+        if (!free && start + before.minutes <= 21 * 60 && !busyIn(day, start, before.minutes) && day !== before.day && !meetsOn(day)) free = { day, start };
       }
     }
     await startDrag(lecture);
@@ -448,7 +450,7 @@ const phases = {
       `${JSON.stringify(lectureAfter)} / ${JSON.stringify(otherAfter)}`,
     );
     const placedAfter = await page.getByTestId("tt-placed").textContent();
-    check("phase5: everything else is still placed", placedAfter === "143", `${placedAfter} placed`);
+    check("phase5: everything else is still placed", placedAfter === "166", `${placedAfter} placed`);
 
     await page.waitForTimeout(300);
     await page.reload();
@@ -540,7 +542,7 @@ const phases = {
       names.length === sectionCount && names.includes("BSME 1-A.csv") && zippedRows === placed && Object.values(zipped).every((rows) => rows[0][0] === "Section"),
       `${names.length} files for ${sectionCount} sections, ${zippedRows} rows`,
     );
-    check("phase6: BSME 1-A's file has its 13 sessions", zipped["BSME 1-A.csv"].length - 1 === 13);
+    check("phase6: BSME 1-A's file has its 17 sessions", zipped["BSME 1-A.csv"].length - 1 === 17);
 
     await page.getByLabel("Room to export").selectOption({ label: "MME Lab 1" });
     const roomFile = await save("Download room");

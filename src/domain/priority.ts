@@ -1,6 +1,6 @@
 import type { Curriculum } from "./curriculum";
 import type { Session, TermPlan } from "./sessions";
-import { formatDuration, openMinutesPerWeek, ROOM_TYPES, roomTypeLabel, SLOT_MINUTES, type RoomType, type Setup } from "./setup";
+import { formatDuration, openMinutesPerWeek, ROOM_TYPES, roomTypeLabel, slotStarts, type RoomType, type Setup } from "./setup";
 
 export const FACTORS = [
   {
@@ -86,7 +86,7 @@ function countPossibleSlots(session: Session, setup: Setup): number {
     blocks.some((b) => b.day === day && start < b.end && end > b.start);
   let count = 0;
   for (const day of grid.days) {
-    for (let start = grid.start; start + session.minutes <= grid.end; start += SLOT_MINUTES) {
+    for (const start of slotStarts(grid, session.minutes)) {
       const end = start + session.minutes;
       if (overlaps(grid.blocked, day, start, end)) continue;
       count += rooms ? rooms.filter((r) => !overlaps(r.blocked, day, start, end)).length : 1;
