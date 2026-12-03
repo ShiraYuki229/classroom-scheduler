@@ -7,7 +7,7 @@ Written 2026-12-03 for the next agent or developer. Read this first, then `docs/
 A Vite + React + TypeScript web app that turns the MME curriculum (`src/data/mme-curriculum.csv`) into a one-term timetable and explains each placement. Scheduling logic is pure TypeScript under `src/domain/`, run in a worker (`src/worker/scheduler.worker.ts`). State is in browser localStorage. No server.
 
 - Repo: https://github.com/ShiraYuki229/classroom-scheduler (owner account `ShiraYuki229`)
-- Live site (version 1, deployed before phase 7): https://classroom-scheduler-wine.vercel.app (public)
+- Live site: https://classroom-scheduler-wine.vercel.app (public). Redeployed 2026-12-03 from `feat/period-grid` at `1ab835b` (phase 7, 90-minute periods).
 - Local clone used so far: `C:\Users\escal\AppData\Local\Temp\classroom-scheduler`. This is a temp folder and may be cleared. Clone fresh if it is gone.
 
 ## State of the work
@@ -58,13 +58,13 @@ Measured: Terms 1 to 3 at 3 sections per cohort generate in about 100 to 145 ms.
 - Term 2 with 3 sections per cohort leaves 3 to 5 sessions unplaced (long MME labs, only 3 MME labs).
 - BSMFGE Year 3 Term 3 (2024 version) already lists 70.4 weekly class hours before alignment. Cause unchecked.
 - A saved grid with `slotMinutes` but no `days` crashes term building. No version writes that shape. Not fixed.
-- The Vercel site still runs version 1. Redeploy is a user decision.
+- The Vercel site runs phase 7 from `feat/period-grid` at `1ab835b`. Later merges do not redeploy it (no Git link); redeploy by CLI.
 - `.gitignore` has an uncommitted local change from the Vercel deploy. Do not commit it.
 - Plan check "196 of 196 registrar meeting lines on period boundaries" moved to phase 9 because it needs the registrar import.
 
 ## Next work, in order
 
-1. Merge PR #1, then PR #2 (squash). Optionally redeploy to Vercel.
+1. Merge PR #1, then PR #2 (squash). Redeploy to Vercel from the merged code.
 2. Phase 8: term alignment plus the Data screen list of 14 conflicts (6 BSME Year 2, 6 BSMFGE Year 2, 2 BSNRGE Year 2). 15 courses move.
 3. Phase 9: registrar file import (`TCSI_20261002123306.xlsx`, a user file in `C:\Users\escal\Downloads\`: 189 rows, 17 abolished, multi-line cells hold one meeting per line), off-term sections, lab groups, caps, overflow.
 4. Phase 10: Hungarian room step.
