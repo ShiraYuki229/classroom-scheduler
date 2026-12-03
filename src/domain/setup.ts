@@ -264,6 +264,24 @@ export function slotStarts(grid: Grid, minutes = grid.slotMinutes): number[] {
   return Array.from({ length: Math.max(0, gridSlots(grid) - len + 1) }, (_, k) => grid.start + k * grid.slotMinutes);
 }
 
+export function periodMarks(grid: Grid): number[] {
+  const n = gridSlots(grid);
+  return n === 0 ? [] : Array.from({ length: n + 1 }, (_, k) => grid.start + k * grid.slotMinutes);
+}
+
+export function periodBlocks(grid: Grid, blocks: readonly TimeBlock[]): TimeBlock[] {
+  const out: TimeBlock[] = [];
+  for (const day of [...new Set(blocks.map((b) => b.day))].sort((a, b) => a - b)) {
+    for (const t of slotStarts(grid)) {
+      if (!blocks.some((b) => b.day === day && t < b.end && t + grid.slotMinutes > b.start)) continue;
+      const last = out[out.length - 1];
+      if (last && last.day === day && last.end === t) last.end = t + grid.slotMinutes;
+      else out.push({ day, start: t, end: t + grid.slotMinutes });
+    }
+  }
+  return out;
+}
+
 export function openMinutesPerWeek(grid: Grid, extraBlocked: readonly TimeBlock[] = []): number {
   let total = 0;
   for (const day of grid.days) {

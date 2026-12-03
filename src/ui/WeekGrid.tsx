@@ -1,5 +1,5 @@
 import type { CSSProperties, DragEvent, ReactNode } from "react";
-import { DAY_LONG_NAMES, formatClock, gridSlots, type Grid, type TimeBlock } from "../domain/setup";
+import { DAY_LONG_NAMES, formatClock, gridSlots, periodBlocks, periodMarks, type Grid, type TimeBlock } from "../domain/setup";
 
 export interface GridItem {
   id: string;
@@ -54,16 +54,25 @@ export function WeekGrid({
   draggingId,
 }: WeekGridProps) {
   const days = [...grid.days].sort((a, b) => a - b);
-  const slots = Math.max(1, gridSlots(grid));
+  const slots = gridSlots(grid);
   const height = slots * slotHeight;
   const y = (minute: number) => ((minute - grid.start) / grid.slotMinutes) * slotHeight;
-  const marks = Array.from({ length: slots + 1 }, (_, k) => grid.start + k * grid.slotMinutes);
+  const marks = periodMarks(grid);
+  const shaded = periodBlocks(grid, blocked);
 
   const slotFromEvent = (e: DragEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const slot = Math.floor((e.clientY - rect.top) / slotHeight);
     return grid.start + Math.max(0, Math.min(slots - 1, slot)) * grid.slotMinutes;
   };
+
+  if (slots === 0) {
+    return (
+      <p className="muted" data-testid={testId}>
+        No {grid.slotMinutes}-minute period fits between {formatClock(grid.start)} and {formatClock(grid.end)}.
+      </p>
+    );
+  }
 
   return (
     <div
@@ -93,14 +102,10 @@ export function WeekGrid({
           onDragOver={onDragOverSlot ? (e) => onDragOverSlot(d, slotFromEvent(e), e) : undefined}
           onDrop={onDropSlot ? (e) => onDropSlot(d, slotFromEvent(e), e) : undefined}
         >
-          {blocked
-            .filter((b) => b.day === d && b.end > grid.start && b.start < grid.end)
+          {shaded
+            .filter((b) => b.day === d)
             .map((b, k) => (
-              <div
-                key={k}
-                className="tt-blocked"
-                style={{ top: y(Math.max(b.start, grid.start)), height: y(Math.min(b.end, grid.end)) - y(Math.max(b.start, grid.start)) }}
-              />
+              <div key={k} className="tt-blocked" style={{ top: y(b.start), height: y(b.end) - y(b.start) }} />
             ))}
           {items
             .filter((it) => it.day === d)
