@@ -1,3 +1,4 @@
+import { minCostAssignment } from "./hungarian";
 import type { Session } from "./sessions";
 import { DAY_LONG_NAMES, formatClock, formatHoursInWords, gridSlots, roomTypeLabel, type Grid, type Room } from "./setup";
 import { describeSlot, lectureKey, SAME_DAY_RULE, sameDayBreaks, type Placement } from "./validate";
@@ -50,6 +51,8 @@ const PENALTY = {
   spareSeat: 0.005,
 } as const;
 
+const ROOM_COST_UNIT = Math.round(1 / PENALTY.spareSeat);
+
 const STANDARD_DAY_PAIRS = new Set(["0-3", "1-4", "2-5"]);
 const COMBO_BEAM = 40;
 const MAX_SWAP_TRIES = 30;
@@ -99,7 +102,17 @@ function roomWord(type: Session["roomType"]): string {
   return type === "lecture" ? "lecture room" : label.startsWith("MME") ? label : label.toLowerCase();
 }
 
+type RoomPick = "hungarian" | "greedy";
+
 export function schedule(input: ScheduleInput): ScheduleResult {
+  return schedulePicked(input, "hungarian");
+}
+
+export function scheduleWithGreedyRooms(input: ScheduleInput): ScheduleResult {
+  return schedulePicked(input, "greedy");
+}
+
+function schedulePicked(input: ScheduleInput, pick: RoomPick): ScheduleResult {
   const t0 = performance.now();
   const { sessions, rooms, grid, pins } = input;
   const slot = grid.slotMinutes;
@@ -185,6 +198,7 @@ export function schedule(input: ScheduleInput): ScheduleResult {
   const dayPenaltyCache = new Map<Int32Array, Float64Array>();
   const unplaced = new Map<number, { reason: string; fixes: string[] }>();
   let swaps = 0;
+  let restoring = false;
 
   const free = (arr: Int32Array, base: number, len: number) => {
     for (let k = 0; k < len; k++) if (arr[base + k] !== 0) return false;
@@ -386,6 +400,145 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     return best;
   };
 
+  const setRoom = (id: number, room: number) => {
+    const r = recs[id];
+    if (!r || r.room === room) return;
+    const inf = infos[r.i]!;
+    const base = r.day * S + r.slot;
+    if (r.room >= 0) {
+      for (let k = 0; k < inf.len; k++) roomOcc[r.room]![base + k] = 0;
+      if (inf.s.kind === "lecture") {
+        const counts = buildingCount.get(inf.s.sectionId);
+        if (counts) counts.set(rooms[r.room]!.building, (counts.get(rooms[r.room]!.building) ?? 1) - 1);
+      }
+    }
+    r.room = room;
+    if (room >= 0) {
+      for (let k = 0; k < inf.len; k++) roomOcc[room]![base + k] = id + 1;
+      if (inf.s.kind === "lecture") {
+        const counts = buildingCount.get(inf.s.sectionId) ?? new Map<string, number>();
+        const building = rooms[room]!.building;
+        counts.set(building, (counts.get(building) ?? 0) + 1);
+        buildingCount.set(inf.s.sectionId, counts);
+      }
+    }
+  };
+
+  const cellsFree = (room: number, base: number, len: number, ignore: ReadonlySet<number>) => {
+    const occ = roomOcc[room]!;
+    for (let k = 0; k < len; k++) {
+      const mark = occ[base + k]!;
+      if (mark === 0) continue;
+      if (mark > 0 && ignore.has(mark - 1)) continue;
+      return false;
+    }
+    return true;
+  };
+
+  const starterRecs = (day: number, slot: number) => {
+    const out: number[] = [];
+    for (let id = 0; id < recs.length; id++) {
+      const r = recs[id];
+      if (r && r.day === day && r.slot === slot && infos[r.i]!.s.getsRoom) out.push(id);
+    }
+    return out;
+  };
+
+  const lockedRoom = (i: number, day: number): number | null => {
+    const pin = pins[sessions[i]!.id];
+    if (pin && pin.roomId !== null) {
+      const room = roomIndex.get(pin.roomId);
+      if (room !== undefined) return room;
+    }
+    const same = sameDayRoom(infos[i]!, day);
+    return same !== null && same >= 0 ? same : null;
+  };
+
+  const solvePeriod = (day: number, slot: number, extra: number | null): Map<number, number> | null => {
+    const base = day * S + slot;
+    const starters = starterRecs(day, slot).map((id) => ({ i: recs[id]!.i, recId: id }));
+    if (extra !== null && !starters.some((s) => s.i === extra)) starters.push({ i: extra, recId: -1 });
+    if (starters.length === 0) return new Map();
+
+    const ignore = new Set<number>();
+    for (const s of starters) if (s.recId >= 0) ignore.add(s.recId);
+
+    const fixed = new Map<number, number>();
+    const movable: { i: number; recId: number }[] = [];
+    for (const s of starters) {
+      const lock = lockedRoom(s.i, day);
+      if (lock === null) movable.push(s);
+      else fixed.set(s.i, lock);
+    }
+
+    const taken = new Set<number>();
+    for (const [i, room] of fixed) {
+      const inf = infos[i]!;
+      if (taken.has(room) || !inf.rooms.includes(room) || !cellsFree(room, base, inf.len, ignore)) return null;
+      taken.add(room);
+    }
+
+    movable.sort((a, b) => (sessions[a.i]!.id < sessions[b.i]!.id ? -1 : sessions[a.i]!.id > sessions[b.i]!.id ? 1 : 0));
+    const columns: number[] = [];
+    const seen = new Set<number>();
+    for (const s of movable) {
+      for (const room of infos[s.i]!.rooms) {
+        if (taken.has(room) || seen.has(room)) continue;
+        if (!cellsFree(room, base, infos[s.i]!.len, ignore)) continue;
+        seen.add(room);
+        columns.push(room);
+      }
+    }
+    columns.sort((a, b) => (rooms[a]!.id < rooms[b]!.id ? -1 : rooms[a]!.id > rooms[b]!.id ? 1 : 0));
+
+    const plan = new Map<number, number>(fixed);
+    if (movable.length === 0) return plan;
+    // A one-seat change outranks every decision to keep a room a session already has.
+    const stayScale = movable.length + 1;
+    const matrix = movable.map((s) => {
+      const inf = infos[s.i]!;
+      const held = s.recId >= 0 ? recs[s.recId]!.room : -1;
+      return columns.map((room) => {
+        if (!inf.rooms.includes(room) || !cellsFree(room, base, inf.len, ignore)) return Number.POSITIVE_INFINITY;
+        const stay = room === held ? 0 : 1;
+        return Math.round(roomPenalty(inf, room) * ROOM_COST_UNIT) * stayScale + stay;
+      });
+    });
+    const match = minCostAssignment(matrix);
+    if (!match) return null;
+    movable.forEach((s, row) => plan.set(s.i, columns[match.assignment[row]!]!));
+    return plan;
+  };
+
+  const applyPlan = (day: number, slot: number, plan: Map<number, number>) => {
+    const ids = starterRecs(day, slot);
+    const next: number[] = [];
+    for (const id of ids) {
+      const room = plan.get(recs[id]!.i);
+      if (room === undefined || room < 0) return false;
+      next.push(room);
+    }
+    for (const id of ids) setRoom(id, -1);
+    ids.forEach((id, k) => setRoom(id, next[k]!));
+    return true;
+  };
+
+  const snapRooms = () => ({
+    occ: roomOcc.map((arr) => arr.slice()),
+    rooms: recs.map((r) => (r ? r.room : -2)),
+    buildings: new Map([...buildingCount].map(([section, counts]) => [section, new Map(counts)])),
+  });
+
+  const restoreRooms = (snap: ReturnType<typeof snapRooms>) => {
+    snap.occ.forEach((arr, i) => roomOcc[i]!.set(arr));
+    for (let i = 0; i < snap.rooms.length; i++) {
+      const r = recs[i];
+      if (r && snap.rooms[i] !== -2) r.room = snap.rooms[i]!;
+    }
+    buildingCount.clear();
+    for (const [section, counts] of snap.buildings) buildingCount.set(section, new Map(counts));
+  };
+
   const candsFor = (g: Group): Cand[] => {
     const i = g[0]!;
     const inf = infos[i]!;
@@ -397,8 +550,15 @@ export function schedule(input: ScheduleInput): ScheduleResult {
         if (!sectionFree(inf, base)) continue;
         let room = -1;
         if (inf.s.getsRoom) {
-          room = fixedRoom ?? bestRoom(inf, [base]);
-          if (room < 0 || !free(roomOcc[room]!, base, inf.len)) continue;
+          if (pick === "greedy") {
+            room = fixedRoom ?? bestRoom(inf, [base]);
+            if (room < 0 || !free(roomOcc[room]!, base, inf.len)) continue;
+          } else {
+            const plan = solvePeriod(day, st, i);
+            const assigned = plan?.get(i);
+            if (assigned === undefined) continue;
+            room = assigned;
+          }
         }
         const adds = [{ i, day, slot: st, room }];
         if (!meetingsFit(adds)) continue;
@@ -408,28 +568,39 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     return out;
   };
 
-  const commit = (a: Add, pinned: boolean) => {
+  const commitTime = (a: Add, pinned: boolean) => {
     const id = recs.length;
-    recs.push({ ...a, pinned });
+    recs.push({ ...a, room: -1, pinned });
     const inf = infos[a.i]!;
     const base = a.day * S + a.slot;
     for (let k = 0; k < inf.len; k++) {
       for (const sec of inf.secs) sec[base + k] = id + 1;
       if (inf.inst) inf.inst[base + k] = id + 1;
-      if (a.room >= 0) roomOcc[a.room]![base + k] = id + 1;
     }
     placedBy[a.i] = id;
     for (const sec of inf.secs) dayPenaltyCache.get(sec)?.fill(Number.NaN);
     const codeSet = recsByCode.get(inf.s.code) ?? new Set<number>();
     codeSet.add(id);
     recsByCode.set(inf.s.code, codeSet);
-    if (a.room >= 0 && inf.s.kind === "lecture") {
-      const counts = buildingCount.get(inf.s.sectionId) ?? new Map<string, number>();
-      const b = rooms[a.room]!.building;
-      counts.set(b, (counts.get(b) ?? 0) + 1);
-      buildingCount.set(inf.s.sectionId, counts);
-    }
     return id;
+  };
+
+  const commit = (a: Add, pinned: boolean) => {
+    const id = commitTime(a, pinned);
+    setRoom(id, a.room);
+    return id;
+  };
+
+  const reassignAround = (day: number, slot: number, len: number) => {
+    const slots = new Set<number>([slot]);
+    for (const o of recs) {
+      if (!o || o.day !== day || !infos[o.i]!.s.getsRoom) continue;
+      if (o.slot < slot + len && slot < o.slot + infos[o.i]!.len) slots.add(o.slot);
+    }
+    for (const st of slots) {
+      const plan = solvePeriod(day, st, null);
+      if (plan) applyPlan(day, st, plan);
+    }
   };
 
   const uncommit = (id: number) => {
@@ -440,17 +611,60 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     for (let k = 0; k < inf.len; k++) {
       for (const sec of inf.secs) sec[base + k] = 0;
       if (inf.inst) inf.inst[base + k] = 0;
-      if (r.room >= 0) roomOcc[r.room]![base + k] = 0;
     }
+    const day = r.day;
+    const slot = r.slot;
+    const len = inf.len;
+    const getsRoom = inf.s.getsRoom;
+    setRoom(id, -1);
     placedBy[r.i] = -1;
     recs[id] = null;
     for (const sec of inf.secs) dayPenaltyCache.get(sec)?.fill(Number.NaN);
     recsByCode.get(inf.s.code)?.delete(id);
-    if (r.room >= 0 && inf.s.kind === "lecture") {
-      const counts = buildingCount.get(inf.s.sectionId);
-      const b = rooms[r.room]!.building;
-      if (counts) counts.set(b, (counts.get(b) ?? 1) - 1);
+    if (pick === "hungarian" && getsRoom && !restoring) reassignAround(day, slot, len);
+  };
+
+  const commitHungarian = (adds: readonly Add[], pinned: boolean): boolean => {
+    const snap = snapRooms();
+    const ids: number[] = [];
+    const undo = () => {
+      restoring = true;
+      for (let k = ids.length - 1; k >= 0; k--) uncommit(ids[k]!);
+      restoring = false;
+      restoreRooms(snap);
+      return false;
+    };
+    for (const a of adds) ids.push(commitTime(a, pinned));
+    for (const a of adds) {
+      const inf = infos[a.i]!;
+      if (!inf.s.getsRoom) continue;
+      const id = placedBy[a.i]!;
+      const base = a.day * S + a.slot;
+      const lock = lockedRoom(a.i, a.day);
+      const chosen = lock ?? a.room;
+      if (chosen >= 0 && free(roomOcc[chosen]!, base, inf.len)) setRoom(id, chosen);
     }
+    const periods: number[] = [];
+    for (const a of adds) {
+      if (!infos[a.i]!.s.getsRoom) continue;
+      const key = a.day * S + a.slot;
+      if (!periods.includes(key)) periods.push(key);
+    }
+    for (const key of periods) {
+      const day = Math.floor(key / S);
+      const slot = key - day * S;
+      const plan = solvePeriod(day, slot, null);
+      if (!plan || !applyPlan(day, slot, plan)) return undo();
+    }
+    return true;
+  };
+
+  const commitAdds = (adds: readonly Add[], pinned: boolean) => {
+    if (pick === "greedy") {
+      for (const a of adds) commit(a, pinned);
+      return true;
+    }
+    return commitHungarian(adds, pinned);
   };
 
   const overlapsAdds = (a: readonly Add[], b: readonly Add[]) =>
@@ -464,8 +678,7 @@ export function schedule(input: ScheduleInput): ScheduleResult {
       let best: Cand | null = null;
       for (const c of cands) if (!best || c.pen < best.pen) best = c;
       if (!best) return false;
-      for (const a of best.adds) commit(a, false);
-      return true;
+      return commitAdds(best.adds, false);
     }
     if (groups.length === 2) {
       const A = candsFor(groups[0]!).sort((x, y) => x.pen - y.pen);
@@ -495,13 +708,12 @@ export function schedule(input: ScheduleInput): ScheduleResult {
         }
       }
       if (!best) return false;
-      for (const a of best) commit(a, false);
-      return true;
+      return commitAdds(best, false);
     }
     const done: number[] = [];
     for (const g of groups) {
       if (!placeGroups([g])) {
-        for (const id of done) uncommit(id);
+        for (let k = done.length - 1; k >= 0; k--) uncommit(done[k]!);
         return false;
       }
       for (const k of g) done.push(placedBy[k]!);
@@ -558,18 +770,27 @@ export function schedule(input: ScheduleInput): ScheduleResult {
       tried.add(key);
       attempts++;
       const moved = unitLists[c.blocker]!.filter((k) => placedBy[k]! >= 0 && !recs[placedBy[k]!]!.pinned);
-      const saved = moved.map((k) => recs[placedBy[k]!]!);
+      const saved = moved.map((k) => {
+        const r = recs[placedBy[k]!]!;
+        return { i: r.i, day: r.day, slot: r.slot, room: r.room };
+      });
+      restoring = true;
       for (const k of moved) uncommit(placedBy[k]!);
+      restoring = false;
+      const afterRemoval = snapRooms();
       const ok = c.adds.every((a) => {
         const inf = infos[a.i]!;
         const base = a.day * S + a.slot;
         return sectionFree(inf, base) && (a.room < 0 || free(roomOcc[a.room]!, base, inf.len));
       });
-      if (ok) {
-        const ids = c.adds.map((a) => commit(a, false));
+      if (ok && commitAdds(c.adds, false)) {
         if (placeGroups(groupsOf(moved))) return true;
-        for (const id of ids) uncommit(id);
+        restoring = true;
+        for (const k of moved) if (placedBy[k]! >= 0) uncommit(placedBy[k]!);
+        for (const a of c.adds) if (placedBy[a.i]! >= 0) uncommit(placedBy[a.i]!);
+        restoring = false;
       }
+      restoreRooms(afterRemoval);
       for (const r of saved) commit(r, false);
     }
     return false;
@@ -685,9 +906,14 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     if (!s.getsRoom) return placed(-1);
     const word = roomWord(s.roomType);
     if (pin.roomId === null) {
-      const same = sameDayRoom(inf, pin.day);
-      const r = same !== null && free(roomOcc[same]!, base, inf.len) ? same : bestRoom(inf, [base]);
-      return r < 0 ? { add: null, problem: `no ${word} is free then` } : placed(r);
+      if (pick === "greedy") {
+        const same = sameDayRoom(inf, pin.day);
+        const r = same !== null && free(roomOcc[same]!, base, inf.len) ? same : bestRoom(inf, [base]);
+        return r < 0 ? { add: null, problem: `no ${word} is free then` } : placed(r);
+      }
+      const plan = solvePeriod(pin.day, st, k);
+      const assigned = plan?.get(k);
+      return assigned === undefined ? { add: null, problem: `no ${word} is free then` } : placed(assigned);
     }
     const r = roomIndex.get(pin.roomId);
     if (r === undefined) return { add: null, problem: "its room is no longer in the room list" };
@@ -696,7 +922,19 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     if (room.capacity < s.students) return { add: null, problem: `${room.name} seats only ${room.capacity}` };
     for (let n = 0; n < inf.len; n++) if (roomOcc[r]![base + n] === -1) return { add: null, problem: `${room.name} is blocked then` };
     const roomClash = clashWith(roomOcc[r]!);
-    if (roomClash) return { add: null, problem: `${room.name} already has ${roomClash} then` };
+    if (roomClash && pick === "greedy") return { add: null, problem: `${room.name} already has ${roomClash} then` };
+    if (roomClash && pick === "hungarian") {
+      let movable = false;
+      for (let n = 0; n < inf.len; n++) {
+        const mark = roomOcc[r]![base + n]!;
+        if (mark <= 0) continue;
+        const o = recs[mark - 1]!;
+        movable = o.day === pin.day && o.slot === st && infos[o.i]!.s.getsRoom && lockedRoom(o.i, o.day) === null;
+        if (!movable) return { add: null, problem: `${room.name} already has ${infos[o.i]!.s.code} then` };
+      }
+      const plan = solvePeriod(pin.day, st, k);
+      if (!plan || plan.get(k) !== r) return { add: null, problem: `no ${word} is free then` };
+    }
     return placed(r);
   };
 
@@ -704,8 +942,13 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     const pin = pins[s.id];
     if (!pin) return;
     const { add, problem } = pinProblem(k, pin);
-    if (add) commit(add, true);
-    else {
+    if (add && commitAdds([add], true)) return;
+    if (add) {
+      unplaced.set(k, {
+        reason: `Pinned to ${describeSlot(pin.day, pin.start, pin.start + s.minutes)}, but no ${roomWord(s.roomType)} is free then.`,
+        fixes: ["Unpin it", "Drag it to a free time"],
+      });
+    } else {
       unplaced.set(k, {
         reason: `Pinned to ${describeSlot(pin.day, pin.start, pin.start + s.minutes)}, but ${problem}.`,
         fixes: ["Unpin it", "Drag it to a free time"],
