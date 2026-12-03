@@ -4,7 +4,7 @@ import { BS_PROGRAMS, cleanCurriculum, DEFAULT_DEPARTMENT_ALIASES, type Curricul
 import { DEFAULT_WEIGHTS, prioritize, type PriorityOrder, type Weights } from "../domain/priority";
 import type { Pin, ScheduleInput, ScheduleResult } from "../domain/scheduler";
 import { buildTerm, type TermPlan } from "../domain/sessions";
-import { DEFAULT_GRID, DEFAULT_SETUP, type Setup } from "../domain/setup";
+import { DEFAULT_GRID, DEFAULT_SETUP, normalizeGrid, type Setup } from "../domain/setup";
 
 export interface DataSettings {
   csv: { name: string; text: string } | null;
@@ -84,10 +84,9 @@ export function restoreState(raw: string | null): AppState {
       if (value !== undefined) merged[key] = { ...DEFAULT_STATE[key], ...value };
     }
     const state = merged as unknown as AppState;
-    if (state.setup.grid.slotMinutes === undefined) {
-      return { ...state, setup: { ...state.setup, grid: DEFAULT_GRID }, timetable: { ...state.timetable, saved: null } };
-    }
-    return state;
+    const grid = state.setup.grid.slotMinutes === undefined ? DEFAULT_GRID : normalizeGrid(state.setup.grid);
+    if (grid.start === state.setup.grid.start && grid.end === state.setup.grid.end && grid.slotMinutes === state.setup.grid.slotMinutes) return state;
+    return { ...state, setup: { ...state.setup, grid }, timetable: { ...state.timetable, saved: null } };
   } catch {
     return DEFAULT_STATE;
   }

@@ -2,6 +2,8 @@ import { useMemo, useRef, useState } from "react";
 import { GRADUATE_PROGRAMS } from "../domain/curriculum";
 import {
   DAY_NAMES,
+  dayEndChoices,
+  dayStartChoices,
   DEFAULT_SETUP,
   formatBlocks,
   formatClock,
@@ -14,6 +16,7 @@ import {
   roomsToCsv,
   roomTypeLabel,
   sectionPlan,
+  snapDayEnd,
   YEAR_LEVELS,
   type Room,
   type RoomType,
@@ -107,8 +110,6 @@ function TermCard() {
   );
 }
 
-const CLOCK_OPTIONS = Array.from({ length: 37 }, (_, i) => 5 * 60 + i * 30);
-
 function GridCard() {
   const { setup, setSetup } = useSetup();
   const grid = setup.grid;
@@ -138,8 +139,15 @@ function GridCard() {
       <div className="row" style={{ gap: 12, marginBottom: 10 }}>
         <label className="row">
           From
-          <select value={grid.start} aria-label="Day starts" onChange={(e) => setGrid({ start: Number(e.target.value) })}>
-            {CLOCK_OPTIONS.filter((t) => t < grid.end).map((t) => (
+          <select
+            value={grid.start}
+            aria-label="Day starts"
+            onChange={(e) => {
+              const start = Number(e.target.value);
+              setGrid({ start, end: snapDayEnd(start, grid.end, grid.slotMinutes) });
+            }}
+          >
+            {dayStartChoices(grid.slotMinutes).map((t) => (
               <option key={t} value={t}>
                 {formatClock(t)}
               </option>
@@ -149,7 +157,7 @@ function GridCard() {
         <label className="row">
           to
           <select value={grid.end} aria-label="Day ends" onChange={(e) => setGrid({ end: Number(e.target.value) })}>
-            {CLOCK_OPTIONS.filter((t) => t > grid.start).map((t) => (
+            {dayEndChoices(grid.start, grid.slotMinutes).map((t) => (
               <option key={t} value={t}>
                 {formatClock(t)}
               </option>

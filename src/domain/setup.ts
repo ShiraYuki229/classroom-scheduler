@@ -264,6 +264,29 @@ export function slotStarts(grid: Grid, minutes = grid.slotMinutes): number[] {
   return Array.from({ length: Math.max(0, gridSlots(grid) - len + 1) }, (_, k) => grid.start + k * grid.slotMinutes);
 }
 
+export function dayStartChoices(slotMinutes: number): number[] {
+  const out: number[] = [];
+  for (let t = DEFAULT_GRID.start; t + slotMinutes <= DEFAULT_GRID.end; t += slotMinutes) out.push(t);
+  return out;
+}
+
+export function dayEndChoices(start: number, slotMinutes: number): number[] {
+  const out: number[] = [];
+  for (let t = start + slotMinutes; t <= DEFAULT_GRID.end; t += slotMinutes) out.push(t);
+  return out;
+}
+
+export function snapDayEnd(start: number, end: number, slotMinutes: number): number {
+  const ends = dayEndChoices(start, slotMinutes);
+  return ends.filter((t) => t <= end).pop() ?? ends[0]!;
+}
+
+export function normalizeGrid(grid: Grid): Grid {
+  const starts = dayStartChoices(grid.slotMinutes);
+  const start = starts.reduce((best, t) => (Math.abs(t - grid.start) < Math.abs(best - grid.start) ? t : best), starts[0]!);
+  return { ...grid, start, end: snapDayEnd(start, grid.end, grid.slotMinutes) };
+}
+
 export function periodMarks(grid: Grid): number[] {
   const n = gridSlots(grid);
   return n === 0 ? [] : Array.from({ length: n + 1 }, (_, k) => grid.start + k * grid.slotMinutes);

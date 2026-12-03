@@ -32,6 +32,15 @@ describe("restoring a saved state", () => {
     expect(state.timetable.pins).toEqual(pins);
   });
 
+  it("snaps a saved day that is off the period template and drops the saved timetable", () => {
+    const pins = { x: { day: 1, start: 420, roomId: null } };
+    const saved = { placements: [], unplaced: [], swaps: 0, elapsedMs: 1, inputKey: "k", term: 1, generatedAt: 1, roundTripMs: 1 };
+    const grid = { ...DEFAULT_GRID, days: [0, 1, 2], start: 420, end: 1230 };
+    const state = restoreState(JSON.stringify({ setup: { ...DEFAULT_SETUP, grid }, timetable: { pins, saved } }));
+    expect(state.setup.grid).toEqual({ ...DEFAULT_GRID, days: [0, 1, 2], start: 450, end: 1170 });
+    expect(state.timetable).toEqual({ pins, saved: null });
+  });
+
   it("keeps a grid that already has a period length", () => {
     const grid = { ...DEFAULT_GRID, days: [0, 2, 4], end: 18 * 60 };
     const state = restoreState(JSON.stringify({ setup: { ...DEFAULT_SETUP, grid } }));
