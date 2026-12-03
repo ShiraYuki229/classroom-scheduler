@@ -34,7 +34,7 @@ describe("timetable CSV export", () => {
     const rows = parseCsv(sectionTimetableCsv(data, ["BSME 1-A"]));
     expect(rows[0]).toEqual([...SECTION_CSV_HEADER]);
     const body = rows.slice(1);
-    expect(body.length).toBe(13);
+    expect(body.length).toBe(17);
     for (const r of body) {
       expect(r.length).toBe(SECTION_CSV_HEADER.length);
       expect(r[0]).toBe("BSME 1-A");

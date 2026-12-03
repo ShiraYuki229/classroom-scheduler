@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import curriculumCsv from "../data/mme-curriculum.csv?raw";
 import { BS_PROGRAMS, cleanCurriculum } from "./curriculum";
-import { buildTerm, lectureMeetings } from "./sessions";
+import { buildTerm, periodsFor } from "./sessions";
 import { DEFAULT_SETUP, guessLabRoomType, parseBlocks, roomsFromCsv, roomsToCsv, SAMPLE_ROOMS, type Setup } from "./setup";
 
 const curriculum = cleanCurriculum(curriculumCsv);
@@ -20,22 +20,22 @@ describe("Term 1 with default inputs", () => {
   );
 
   it("produces the expected session count for each section", () => {
-    // Hand-derived from the CSV: lectures over 2 h meet twice, others once; each lab is one block.
+    // Hand-derived from the CSV: a lecture meets once per 90-minute period; each lab is one block.
     expect(countBySection).toEqual({
-      "BSME 1-A": 13,
+      "BSME 1-A": 17,
       "BSME 2-A": 14,
-      "BSME 3-A": 16,
+      "BSME 3-A": 18,
       "BSME 4-A": 7,
-      "BSMFGE 1-A": 13,
+      "BSMFGE 1-A": 17,
       "BSMFGE 2-A": 14,
-      "BSMFGE 3-A": 16,
-      "BSMFGE 4-A": 13,
-      "BSNRGE 1-A": 12,
+      "BSMFGE 3-A": 18,
+      "BSMFGE 4-A": 14,
+      "BSNRGE 1-A": 16,
       "BSNRGE 2-A": 13,
-      "BSNRGE 3-A": 16,
+      "BSNRGE 3-A": 19,
       "BSNRGE 4-A": 2,
     });
-    expect(plan.sessions.length).toBe(149);
+    expect(plan.sessions.length).toBe(169);
   });
 
   it("uses the version mapping Year N → 2027 − N", () => {
@@ -52,15 +52,20 @@ describe("Term 1 with default inputs", () => {
     expect(plan.sessions.some((s) => s.code === "NRGY199R-2")).toBe(false);
   });
 
-  it("rounds meetings up to 15 minutes and shows the rounding", () => {
+  it("rounds hours to whole periods and shows the rounding", () => {
     const me134 = plan.sessions.filter((s) => s.code === "ME134-4" && s.sectionId === "BSME 3-A");
-    expect(me134.map((s) => s.minutes)).toEqual([120, 120]);
-    expect(me134[0]!.roundingNote).toBe("3.7 h a week rounded up to 2 × 2 h");
-    const phy = plan.sessions.find((s) => s.code === "PHY104" && s.sectionId === "BSME 2-A")!;
-    expect(phy.minutes).toBe(75);
-    const ged = plan.sessions.find((s) => s.code === "GED108" && s.sectionId === "BSME 1-A")!;
-    expect(ged.minutes).toBe(135);
-    expect(ged.roundingNote).toBeNull();
+    expect(me134.map((s) => s.minutes)).toEqual([90, 90]);
+    expect(me134[0]!.roundingNote).toBe("3.7 h a week rounded down to 3 h (2 periods)");
+    const phy = plan.sessions.filter((s) => s.code === "PHY104" && s.sectionId === "BSME 2-A");
+    expect(phy.map((s) => s.minutes)).toEqual([90, 90]);
+    expect(phy[0]!.roundingNote).toBe("2.34 h a week rounded up to 3 h (2 periods)");
+    const ged = plan.sessions.filter((s) => s.code === "GED108" && s.sectionId === "BSME 1-A");
+    expect(ged.map((s) => [s.id.split("|")[2], s.minutes])).toEqual([
+      ["lec1", 90],
+      ["lec2", 90],
+      ["lec3", 90],
+    ]);
+    expect(ged[0]!.roundingNote).toBeNull();
   });
 
   it("schedules a lecture and its lab as one unit", () => {
@@ -88,10 +93,27 @@ describe("setup inputs", () => {
     expect(bsme1.every((s) => s.students === 32)).toBe(true);
   });
 
-  it("splits lectures into meetings", () => {
-    expect(lectureMeetings(4.5)).toEqual({ meetings: 2, minutes: 135 });
-    expect(lectureMeetings(1.5)).toEqual({ meetings: 1, minutes: 90 });
-    expect(lectureMeetings(2.34)).toEqual({ meetings: 2, minutes: 75 });
+  it.each([
+    [4.5, 3],
+    [3.0, 2],
+    [1.5, 1],
+    [3.5, 2],
+    [2.34, 2],
+    [2.25, 2],
+    [0.5, 1],
+    [7.5, 5],
+    [9, 6],
+  ])("turns %s weekly hours into %s periods of 90 minutes", (hours, periods) => {
+    expect(periodsFor(hours, 90)).toBe(periods);
+  });
+
+  it("makes a 9-hour lab one 6-period block", () => {
+    const lab = curriculum.entries.find((e) => e.code === "ME123L-5" && e.version === 2026)!;
+    expect(lab.labHours).toBe(9);
+    const plan = buildTerm({ curriculum, setup: { ...DEFAULT_SETUP, term: 2 }, includedPrograms: ["BSME"], electiveChoices: {} });
+    const sessions = plan.sessions.filter((s) => s.entryId === lab.id && s.kind === "lab");
+    expect(sessions.length).toBeGreaterThan(0);
+    for (const s of sessions) expect([s.id.split("|")[2], s.minutes, s.roundingNote]).toEqual(["lab1", 540, null]);
   });
 
   it("guesses lab room types from department and title", () => {

@@ -585,7 +585,7 @@ function buildReport(
     title: "Hours that don't fit a 15-minute clock grid",
     count: offGrid.length,
     unit: "rows",
-    handling: "Each meeting is rounded up to the next 15 minutes, and the rounding is shown on the session.",
+    handling: "Weekly hours are rounded to the nearest whole 90-minute period (an exact half rounds up), and the rounding is shown on the session.",
     examples: [...offGridValues].sort((a, b) => Number(a[0]) - Number(b[0])).map(([v, n]) => `${v} h (${n} values)`),
   });
 
