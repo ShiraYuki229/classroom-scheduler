@@ -124,3 +124,62 @@ describe("checking a drag before it is dropped", () => {
     expect(same.ok).toBe(true);
   });
 });
+
+describe("two meetings of one lecture on the same day", () => {
+  const setup = setupFor(1, 1);
+  const input = inputFor(setup);
+  const { placements } = schedule(input);
+  const at = (id: string, day: number, start: number, roomId: string | null) =>
+    placements.map((p) => (p.sessionId === id ? { ...p, day, start, roomId } : p));
+  const lec = (m: number) => `BSME 3-A|L419|lec${m}`;
+  const rule = "meetings on the same day must be back to back in the same room";
+
+  it("refuses a meeting dropped on the same day as another meeting with a gap between", () => {
+    const moved = at(lec(1), 0, 15 * 60, "room:mme-303");
+    const check = checkMove(input.sessions, input.rooms, input.grid, moved, lec(2), { day: 0, start: 18 * 60, roomId: "room:mme-303" });
+    expect(check.ok).toBe(false);
+    expect(check.problems).toContain(`ME130-3 already meets on Monday at 15:00; ${rule}.`);
+    const violations = validateTimetable(input.sessions, input.rooms, input.grid, [...moved.filter((p) => p.sessionId !== lec(2)), check.placement]);
+    expect(violations.map((v) => [v.rule, v.sessionIds])).toEqual([["same-day-meetings", [lec(1), lec(2)]]]);
+    expect(violations[0]!.message).toBe(`ME130-3 (BSME 3-A) meets at 15:00, 18:00 on Monday, but ${rule}.`);
+  });
+
+  it("refuses back-to-back meetings in different rooms, and picks the other meeting's room when none is fixed", () => {
+    const moved = at(lec(1), 5, 18 * 60, "room:anx-105");
+    const split = checkMove(input.sessions, input.rooms, input.grid, moved, lec(2), { day: 5, start: 19.5 * 60, roomId: "room:mme-301" });
+    expect(split.ok).toBe(false);
+    expect(split.problems).toEqual([`ME130-3 already meets on Saturday at 18:00; ${rule}.`]);
+    const free = checkMove(input.sessions, input.rooms, input.grid, moved, lec(2), { day: 5, start: 19.5 * 60 });
+    expect(free).toMatchObject({ ok: true, placement: { roomId: "room:anx-105" } });
+  });
+
+  it("refuses moving the middle meeting out of a 3-period block", () => {
+    const block = (m: number) => `BSMFGE 3-A|L724|lec${m}`;
+    expect(placements.filter((p) => p.sessionId.startsWith("BSMFGE 3-A|L724|")).map((p) => [p.day, p.start])).toEqual([
+      [4, 540],
+      [4, 630],
+      [4, 720],
+    ]);
+    const middle = checkMove(input.sessions, input.rooms, input.grid, placements, block(2), { day: 0, start: 9 * 60 });
+    expect(middle.ok).toBe(false);
+    expect(middle.problems).toContain(`Its other EMG131-2 meetings on Friday at 9:00 and 12:00 would no longer be back to back; ${rule}.`);
+    const last = checkMove(input.sessions, input.rooms, input.grid, placements, block(3), { day: 0, start: 9 * 60 });
+    expect(last.problems.some((m) => m.includes(rule))).toBe(false);
+  });
+
+  it("leaves a pin that breaks the rule unplaced and says why", () => {
+    const pins = {
+      [lec(1)]: { day: 0, start: 15 * 60, roomId: "room:mme-303" },
+      [lec(2)]: { day: 0, start: 18 * 60, roomId: "room:mme-303" },
+    };
+    const result = schedule({ ...input, pins });
+    expect(result.placements.find((p) => p.sessionId === lec(1))).toMatchObject({ day: 0, start: 900, pinned: true });
+    expect(result.placements.some((p) => p.sessionId === lec(2))).toBe(false);
+    expect(result.unplaced.find((u) => u.sessionId === lec(2))).toEqual({
+      sessionId: lec(2),
+      reason: `Pinned to Mon 18:00–19:30, but ME130-3 already meets on Monday at 15:00, and ${rule}.`,
+      fixes: ["Unpin it", "Drag it to a free time"],
+    });
+    expect(validateTimetable(input.sessions, input.rooms, input.grid, result.placements)).toEqual([]);
+  });
+});

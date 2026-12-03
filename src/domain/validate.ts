@@ -1,5 +1,5 @@
 import type { Session } from "./sessions";
-import { DAY_NAMES, formatClock, roomTypeLabel, type Grid, type Room, type TimeBlock } from "./setup";
+import { DAY_LONG_NAMES, DAY_NAMES, formatClock, roomTypeLabel, type Grid, type Room, type TimeBlock } from "./setup";
 
 export interface Placement {
   sessionId: string;
@@ -18,7 +18,8 @@ export type HardRule =
   | "missing-room"
   | "outside-day"
   | "blocked-time"
-  | "room-blocked";
+  | "room-blocked"
+  | "same-day-meetings";
 
 export interface Violation {
   rule: HardRule;
@@ -28,6 +29,32 @@ export interface Violation {
 
 const overlaps = (blocks: readonly TimeBlock[], day: number, start: number, end: number) =>
   blocks.some((b) => b.day === day && start < b.end && end > b.start);
+
+export interface MeetingSpan {
+  day: number;
+  start: number;
+  end: number;
+  room: string | number | null;
+}
+
+/** Meetings of one lecture may share a day only as one back-to-back run in one room; returns each day's meetings that break this, sorted by start. */
+export function sameDayBreaks<T extends MeetingSpan>(meetings: readonly T[]): T[][] {
+  const byDay = new Map<number, T[]>();
+  for (const m of meetings) byDay.set(m.day, [...(byDay.get(m.day) ?? []), m]);
+  const broken: T[][] = [];
+  for (const list of byDay.values()) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => a.start - b.start);
+    if (list.some((m, k) => k > 0 && (m.start !== list[k - 1]!.end || m.room !== list[k - 1]!.room))) broken.push(list);
+  }
+  return broken;
+}
+
+export function lectureKey(s: Session): string | null {
+  return s.kind === "lecture" ? `${s.sectionId}|${s.entryId}` : null;
+}
+
+export const SAME_DAY_RULE = "meetings on the same day must be back to back in the same room";
 
 export function describeSlot(day: number, start: number, end: number): string {
   return `${DAY_NAMES[day] ?? `day ${day}`} ${formatClock(start)}–${formatClock(end)}`;
@@ -42,6 +69,7 @@ export function validateTimetable(
   const sessionById = new Map(sessions.map((s) => [s.id, s]));
   const roomById = new Map(rooms.map((r) => [r.id, r]));
   const violations: Violation[] = [];
+  const lectures = new Map<string, (MeetingSpan & { s: Session })[]>();
   const byResource = new Map<string, { p: Placement; s: Session; end: number }[]>();
   const addTo = (key: string, item: { p: Placement; s: Session; end: number }) => {
     const list = byResource.get(key) ?? [];
@@ -84,6 +112,8 @@ export function validateTimetable(
         }
       }
     }
+    const lecture = lectureKey(s);
+    if (lecture) lectures.set(lecture, [...(lectures.get(lecture) ?? []), { day: p.day, start: p.start, end, room: p.roomId, s }]);
     const item = { p, s, end };
     addTo(`section|${s.sectionId}|${p.day}`, item);
     if (p.roomId) addTo(`room|${p.roomId}|${p.day}`, item);
@@ -111,6 +141,16 @@ export function validateTimetable(
         });
       }
       if (cur.end > latest.end) latest = cur;
+    }
+  }
+  for (const meetings of lectures.values()) {
+    for (const run of sameDayBreaks(meetings)) {
+      const first = run[0]!;
+      violations.push({
+        rule: "same-day-meetings",
+        sessionIds: run.map((m) => m.s.id),
+        message: `${first.s.code} (${first.s.sectionId}) meets at ${run.map((m) => formatClock(m.start)).join(", ")} on ${DAY_LONG_NAMES[first.day]}, but ${SAME_DAY_RULE}.`,
+      });
     }
   }
   return violations;

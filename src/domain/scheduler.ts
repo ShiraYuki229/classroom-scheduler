@@ -1,6 +1,6 @@
 import type { Session } from "./sessions";
-import { formatClock, formatHoursInWords, gridSlots, roomTypeLabel, type Grid, type Room } from "./setup";
-import { describeSlot, type Placement } from "./validate";
+import { DAY_LONG_NAMES, formatClock, formatHoursInWords, gridSlots, roomTypeLabel, type Grid, type Room } from "./setup";
+import { describeSlot, lectureKey, SAME_DAY_RULE, sameDayBreaks, type Placement } from "./validate";
 
 export type { Placement };
 
@@ -157,13 +157,10 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     unitLists.push(members);
   }
 
-  const lectureKey = (s: Session) => `${s.sectionId}|${s.entryId}`;
   const lectureGroups = new Map<string, number[]>();
   sessions.forEach((s, k) => {
-    if (s.kind !== "lecture") return;
-    const list = lectureGroups.get(lectureKey(s)) ?? [];
-    list.push(k);
-    lectureGroups.set(lectureKey(s), list);
+    const key = lectureKey(s);
+    if (key) lectureGroups.set(key, [...(lectureGroups.get(key) ?? []), k]);
   });
 
   const infos: Info[] = sessions.map((s, k) => ({
@@ -175,7 +172,7 @@ export function schedule(input: ScheduleInput): ScheduleResult {
       ? rooms.flatMap((r, ri) => (r.type === s.roomType && r.capacity >= s.students ? [ri] : []))
       : [],
     unit: unitOf[k]!,
-    siblings: s.kind === "lecture" ? (lectureGroups.get(lectureKey(s)) ?? []).filter((o) => o !== k) : [],
+    siblings: (lectureGroups.get(lectureKey(s) ?? "") ?? []).filter((o) => o !== k),
   }));
   const unitHasBoth = unitLists.map(
     (m) => m.some((k) => sessions[k]!.kind === "lecture") && m.some((k) => sessions[k]!.kind === "lab"),
@@ -299,25 +296,18 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     return id >= 0 ? recs[id]! : null;
   };
 
-  // Meetings of one lecture may share a day only as one back-to-back run in one room.
-  const meetingsFit = (adds: readonly Add[]) => {
-    for (const a of adds) {
-      const inf = infos[a.i]!;
-      const sameDay: Add[] = [a];
-      for (const sib of inf.siblings) {
-        const at = siblingAt(sib, adds);
-        if (at && at.day === a.day) sameDay.push(at);
-      }
-      if (sameDay.length === 1) continue;
-      sameDay.sort((x, y) => x.slot - y.slot);
-      for (let k = 1; k < sameDay.length; k++) {
-        const prev = sameDay[k - 1]!;
-        const cur = sameDay[k]!;
-        if (cur.slot !== prev.slot + infos[prev.i]!.len || cur.room !== prev.room) return false;
-      }
+  const span = (a: Add) => ({ day: a.day, start: a.slot, end: a.slot + infos[a.i]!.len, room: a.room, i: a.i });
+
+  const sameDayClash = (a: Add, adds: readonly Add[]) => {
+    const sameDay = [span(a)];
+    for (const sib of infos[a.i]!.siblings) {
+      const at = siblingAt(sib, adds);
+      if (at && at.day === a.day) sameDay.push(span(at));
     }
-    return true;
+    return sameDay.length > 1 && sameDayBreaks(sameDay).length > 0 ? sameDay.filter((m) => m.i !== a.i) : null;
   };
+
+  const meetingsFit = (adds: readonly Add[]) => adds.every((a) => sameDayClash(a, adds) === null);
 
   const sameDayRoom = (inf: Info, day: number) => {
     for (const sib of inf.siblings) {
@@ -670,11 +660,19 @@ export function schedule(input: ScheduleInput): ScheduleResult {
       const c = clashWith(inf.inst);
       if (c) return { add: null, problem: `its instructor already teaches ${c} then` };
     }
-    if (!s.getsRoom) return { add: { i: k, day: pin.day, slot: st, room: -1 }, problem: null };
+    const placed = (room: number): { add: Add | null; problem: string | null } => {
+      const add = { i: k, day: pin.day, slot: st, room };
+      const others = sameDayClash(add, []);
+      if (!others) return { add, problem: null };
+      const times = others.map((m) => formatClock(grid.start + m.start * slot)).join(" and ");
+      return { add: null, problem: `${s.code} already meets on ${DAY_LONG_NAMES[pin.day]} at ${times}, and ${SAME_DAY_RULE}` };
+    };
+    if (!s.getsRoom) return placed(-1);
     const word = roomWord(s.roomType);
     if (pin.roomId === null) {
-      const r = bestRoom(inf, [base]);
-      return r < 0 ? { add: null, problem: `no ${word} is free then` } : { add: { i: k, day: pin.day, slot: st, room: r }, problem: null };
+      const same = sameDayRoom(inf, pin.day);
+      const r = same !== null && free(roomOcc[same]!, base, inf.len) ? same : bestRoom(inf, [base]);
+      return r < 0 ? { add: null, problem: `no ${word} is free then` } : placed(r);
     }
     const r = roomIndex.get(pin.roomId);
     if (r === undefined) return { add: null, problem: "its room is no longer in the room list" };
@@ -684,7 +682,7 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     for (let n = 0; n < inf.len; n++) if (roomOcc[r]![base + n] === -1) return { add: null, problem: `${room.name} is blocked then` };
     const roomClash = clashWith(roomOcc[r]!);
     if (roomClash) return { add: null, problem: `${room.name} already has ${roomClash} then` };
-    return { add: { i: k, day: pin.day, slot: st, room: r }, problem: null };
+    return placed(r);
   };
 
   sessions.forEach((s, k) => {
