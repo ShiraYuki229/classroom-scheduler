@@ -271,8 +271,40 @@ function CohortsCard() {
               onChange={(e) => setSetup((s) => ({ ...s, sectionSize: Math.max(1, Number(e.target.value) || 1) }))}
             />
           </label>
+          <label className="row small">
+            Lecture cap
+            <input
+              type="number"
+              min={1}
+              value={setup.lectureCap}
+              onChange={(e) => setSetup((s) => ({ ...s, lectureCap: Math.max(1, Number(e.target.value) || 1) }))}
+            />
+          </label>
+          <label className="row small">
+            Lab cap
+            <input
+              type="number"
+              min={1}
+              value={setup.labCap}
+              onChange={(e) => setSetup((s) => ({ ...s, labCap: Math.max(1, Number(e.target.value) || 1) }))}
+            />
+          </label>
+          <label className="row small">
+            Overflow %
+            <input
+              type="number"
+              min={0}
+              value={Math.round(setup.overflow * 100)}
+              aria-label="Overflow percent"
+              onChange={(e) => setSetup((s) => ({ ...s, overflow: Math.max(0, Number(e.target.value) || 0) / 100 }))}
+            />
+          </label>
         </div>
       </div>
+      <p className="muted small" style={{ marginTop: 0 }}>
+        With enrollment entered, a cohort gets enough sections to keep each at or under the lecture cap plus the overflow
+        allowance. Each section's labs split into groups of at most the lab cap.
+      </p>
       <div className="table-wrap">
         <table className="table">
           <thead>
@@ -294,7 +326,7 @@ function CohortsCard() {
               ).map((year) => {
                 const cohort = setup.sections[program]?.[String(year)] ?? { count: 1, enrollment: null };
                 const plan = sectionPlan(setup, program, year);
-                const sectionIds = term.sections.filter((s) => s.program === program && s.year === year);
+                const sectionIds = term.sections.filter((s) => s.kind === "block" && s.program === program && s.year === year);
                 const version = setup.versionMapping[program]?.[String(year)];
                 return (
                   <tr key={`${program}-${year}`}>

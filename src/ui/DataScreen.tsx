@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { BS_PROGRAMS, GRADUATE_PROGRAMS, type CurriculumEntry } from "../domain/curriculum";
+import { activeOffTermSections, parseRegistrarXlsx, summarizeRegistrar } from "../domain/registrar";
 import { activeAlignment } from "../domain/setup";
-import { useStore, type DataSettings } from "../state/store";
+import { bytesToBase64, useStore, type DataSettings } from "../state/store";
 
 export function DataScreen() {
   const { state, update, curriculum, csvError, csvName } = useStore();
@@ -167,6 +168,8 @@ export function DataScreen() {
 
       <AlignmentConflicts />
 
+      <RegistrarCard />
+
       <div className="grid-2">
         <AliasEditor />
         <ReferenceFixes />
@@ -235,6 +238,106 @@ function AlignmentConflicts() {
             </tbody>
           </table>
         </div>
+      )}
+    </div>
+  );
+}
+
+function RegistrarCard() {
+  const { state, update, term, registrarFile, registrarError } = useStore();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  const registrar = registrarFile;
+  const stored = state.data.registrar;
+  const setRegistrar = (next: DataSettings["registrar"]) => update((s) => ({ ...s, data: { ...s.data, registrar: next } }));
+
+  const onFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      parseRegistrarXlsx(bytes, file.name);
+      setRegistrar({ name: file.name, base64: bytesToBase64(bytes) });
+      setError(null);
+    } catch (e) {
+      setError(`Could not read ${file.name}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const summary = registrar ? summarizeRegistrar(registrar, state.setup.overflow) : null;
+  const offTermIds = new Set(registrar ? activeOffTermSections(registrar).map((s) => `${s.course} ${s.section}`) : []);
+  const added = term.sections.filter((s) => s.kind === "off-term").length;
+  const notAdded = term.skipped.filter((s) => offTermIds.has(s.cohort));
+
+  return (
+    <div className="card" data-testid="registrar">
+      <div className="card-head">
+        <h3>Registrar sections</h3>
+        <p>
+          The registrar's Tabulated Course Schedule Information export (.xlsx). Off-term sections, whose section codes start
+          with E, join the term when an included program's curriculum lists the course. A section's size is its
+          enrollment, or its max slots when enrollment is 0.
+        </p>
+      </div>
+      <div className="row">
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          hidden
+          data-testid="registrar-input"
+          onChange={(e) => {
+            void onFile(e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
+        <button className="btn" onClick={() => fileInput.current?.click()}>
+          {stored ? "Load another registrar file…" : "Load a registrar file…"}
+        </button>
+        {stored && (
+          <>
+            <button className="btn btn-ghost" onClick={() => setRegistrar(null)}>
+              Remove
+            </button>
+            <span className="muted small">
+              {stored.name}
+              {registrar?.asOf ? `, as of ${registrar.asOf}` : ""}
+            </span>
+          </>
+        )}
+      </div>
+      {error && <div className="notice notice-bad">{error}</div>}
+      {!error && registrarError && (
+        <div className="notice notice-bad">Could not read {state.data.registrar?.name ?? "the registrar file"}: {registrarError}</div>
+      )}
+      {registrar?.heading && (
+        <p className="muted small" data-testid="registrar-heading">
+          {registrar.heading}
+        </p>
+      )}
+      {summary && (
+        <>
+          <div className="stats" style={{ marginTop: 12 }}>
+            <Stat value={summary.rows} label="section rows" />
+            <Stat value={summary.abolished} label="abolished, skipped" />
+            <Stat value={`${summary.meetingsOnPeriodGrid} of ${summary.meetings}`} label="meetings on the period grid" />
+            <Stat value={summary.undergraduate} label="active undergraduate sections" />
+            <Stat value={summary.offTerm} label="off-term sections" />
+            <Stat value={summary.overSoftCap} label={`over the cap at ${Math.round(state.setup.overflow * 100)}% overflow`} />
+          </div>
+          <p className="small" data-testid="registrar-added">
+            {added} of {summary.offTerm} off-term sections are in the Term {state.setup.term} plan.
+            {notAdded.length > 0 && ` ${notAdded.length} are not:`}
+          </p>
+          {notAdded.length > 0 && (
+            <ul className="small">
+              {notAdded.map((s) => (
+                <li key={s.cohort}>
+                  {s.cohort}: {s.reason}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
     </div>
   );

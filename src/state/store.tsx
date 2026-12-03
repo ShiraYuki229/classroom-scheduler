@@ -2,12 +2,40 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import builtInCsv from "../data/mme-curriculum.csv?raw";
 import { BS_PROGRAMS, cleanCurriculum, DEFAULT_DEPARTMENT_ALIASES, type Curriculum } from "../domain/curriculum";
 import { DEFAULT_WEIGHTS, prioritize, type PriorityOrder, type Weights } from "../domain/priority";
+import { parseRegistrarXlsx, type RegistrarFile } from "../domain/registrar";
 import type { Pin, ScheduleInput, ScheduleResult } from "../domain/scheduler";
 import { buildTerm, type TermPlan } from "../domain/sessions";
 import { DEFAULT_GRID, DEFAULT_SETUP, normalizeGrid, type Setup } from "../domain/setup";
 
+export interface StoredRegistrar {
+  name: string;
+  base64: string;
+}
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+export function base64ToBytes(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function storedRegistrar(value: unknown): StoredRegistrar | null {
+  if (typeof value !== "object" || value === null) return null;
+  const name = "name" in value ? value.name : undefined;
+  const base64 = "base64" in value ? value.base64 : undefined;
+  if (typeof name !== "string" || typeof base64 !== "string" || name === "" || base64 === "") return null;
+  return { name, base64 };
+}
+
 export interface DataSettings {
   csv: { name: string; text: string } | null;
+  registrar: StoredRegistrar | null;
   departmentAliases: Record<string, string>;
   referenceFixes: Record<string, string>;
   includedPrograms: string[];
@@ -41,6 +69,7 @@ export interface AppState {
 export const DEFAULT_STATE: AppState = {
   data: {
     csv: null,
+    registrar: null,
     departmentAliases: DEFAULT_DEPARTMENT_ALIASES,
     referenceFixes: {},
     includedPrograms: [...BS_PROGRAMS],
@@ -63,7 +92,7 @@ function hashString(text: string): string {
 export function scheduleInputKey(input: ScheduleInput): string {
   return hashString(
     JSON.stringify([
-      input.sessions.map((s) => [s.id, s.minutes, s.roomType, s.getsRoom, s.students, s.instructorId]),
+      input.sessions.map((s) => [s.id, s.minutes, s.roomType, s.getsRoom, s.students, s.attendees, s.instructorId]),
       input.units.map((u) => u.sessionIds),
       input.rooms,
       input.grid,
@@ -84,6 +113,7 @@ export function restoreState(raw: string | null): AppState {
       if (value !== undefined) merged[key] = { ...DEFAULT_STATE[key], ...value };
     }
     const state = merged as unknown as AppState;
+    state.data.registrar = storedRegistrar(state.data.registrar);
     const grid = state.setup.grid.slotMinutes === undefined ? DEFAULT_GRID : normalizeGrid(state.setup.grid);
     if (grid.start === state.setup.grid.start && grid.end === state.setup.grid.end && grid.slotMinutes === state.setup.grid.slotMinutes) return state;
     return { ...state, setup: { ...state.setup, grid }, timetable: { ...state.timetable, saved: null } };
@@ -108,6 +138,8 @@ interface StoreValue {
   curriculum: Curriculum;
   csvError: string | null;
   csvName: string;
+  registrarFile: RegistrarFile | null;
+  registrarError: string | null;
   term: TermPlan;
   order: PriorityOrder;
   scheduleInput: ScheduleInput;
@@ -154,6 +186,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [state.data.csv, rules]);
 
   const curriculum = custom.curriculum ?? builtIn;
+  const registrarState = useMemo(() => {
+    const stored = state.data.registrar;
+    if (!stored) return { file: null, error: null };
+    try {
+      return { file: parseRegistrarXlsx(base64ToBytes(stored.base64), stored.name), error: null };
+    } catch (e) {
+      return { file: null, error: e instanceof Error ? e.message : String(e) };
+    }
+  }, [state.data.registrar]);
   const term = useMemo(
     () =>
       buildTerm({
@@ -161,8 +202,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setup: state.setup,
         includedPrograms: state.data.includedPrograms,
         electiveChoices: state.data.electiveChoices,
+        registrar: registrarState.file,
       }),
-    [curriculum, state.setup, state.data.includedPrograms, state.data.electiveChoices],
+    [curriculum, state.setup, state.data.includedPrograms, state.data.electiveChoices, registrarState.file],
   );
   const order = useMemo(
     () => prioritize(term, curriculum, state.setup, state.priorities.weights, state.priorities.boosts),
@@ -188,12 +230,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       curriculum,
       csvError: custom.error,
       csvName: custom.curriculum && state.data.csv ? state.data.csv.name : "mme-curriculum.csv (built in)",
+      registrarFile: registrarState.file,
+      registrarError: registrarState.error,
       term,
       order,
       scheduleInput,
       inputKey,
     }),
-    [state, update, reset, custom, curriculum, term, order, scheduleInput, inputKey],
+    [state, update, reset, custom, curriculum, registrarState, term, order, scheduleInput, inputKey],
   );
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;

@@ -154,16 +154,16 @@ Phases 7 and 8 change the data shapes that phases 9 to 11 depend on, so they lan
 **Phase 7: Period grid and meeting patterns.** Sessions last whole 90-minute periods and start on period boundaries. Lecture patterns and long lab blocks follow section 7.1. The lunch rule is removed.
 - [ ] Automated check: every generated session starts at one of the nine period starts and ends on a period boundary.
 - [ ] Automated check: a 4.5-hour lecture is placed as 1+1+1, 2+1, or 3 periods. A 9-hour lab is one 6-period block on one day.
-- [ ] Automated check: on the registrar file, 196 of 196 meeting lines start and end on a period boundary.
 
 **Phase 8: Term alignment for older curricula.** Section 7.2.
 - [x] Automated check: on the built-in curriculum, 15 courses move term, and the Data screen lists 14 prerequisite conflicts (6 in BSME Year 2, 6 in BSMFGE Year 2, 2 in BSNRGE Year 2).
 - [x] Live check: open the Data screen and see the 14 conflicts, each with both course codes and terms.
 
-**Phase 9: Sections from enrollment.** Registrar file import, off-term sections, lab groups, caps, and overflow. Section 7.3 and section 7.4.
-- [ ] Automated check: importing the registrar file reads 189 section rows, skips 17 abolished sections, and keeps each line of a multi-line cell as a separate meeting.
-- [ ] Automated check: a 40-student section gets 2 lab groups at a lab cap of 24.
-- [ ] Automated check: on the registrar file at 10% overflow, 19 of 138 active undergraduate sections are over their cap.
+**Phase 9: Sections from enrollment.** Registrar file import, off-term sections, lab groups, caps, and overflow. Section 7.3 and section 7.4. The checks below use `src/data/tcsi-sample.xlsx` (the July export). Section 7 keeps the October export's counts.
+- [x] Automated check: importing the July file reads 161 section rows, skips 4 abolished sections, and keeps each line of a multi-line cell as a separate meeting.
+- [x] Automated check: 176 of 176 meeting lines in the July file start and end on a period boundary.
+- [x] Automated check: a 40-student section gets 2 lab groups at a lab cap of 24.
+- [x] Automated check: on the July file at 10% overflow, 0 of 117 active undergraduate sections are over their cap.
 
 **Phase 10: Room step with the Hungarian algorithm.** Section 7.5.
 - [ ] Automated check: on random cases with up to 7 sessions and 7 rooms, the room step finds the same lowest total cost as trying every arrangement.

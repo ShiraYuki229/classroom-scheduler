@@ -1,6 +1,9 @@
+/// <reference types="node" />
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { parseRegistrarXlsx } from "../domain/registrar";
 import { DEFAULT_GRID, DEFAULT_SETUP } from "../domain/setup";
-import { DEFAULT_STATE, restoreState } from "./store";
+import { base64ToBytes, bytesToBase64, DEFAULT_STATE, restoreState } from "./store";
 
 describe("restoring a saved state", () => {
   it("replaces a version 1 grid with the 90-minute period grid and keeps pins", () => {
@@ -39,6 +42,29 @@ describe("restoring a saved state", () => {
     const state = restoreState(JSON.stringify({ setup: { ...DEFAULT_SETUP, grid }, timetable: { pins, saved } }));
     expect(state.setup.grid).toEqual({ ...DEFAULT_GRID, days: [0, 1, 2], start: 450, end: 1170 });
     expect(state.timetable).toEqual({ pins, saved: null });
+  });
+
+  it("fills in the caps and an empty registrar file for a state saved before them", () => {
+    const { lectureCap: _l, labCap: _b, overflow: _o, ...setup } = DEFAULT_SETUP;
+    const { registrar: _r, ...data } = DEFAULT_STATE.data;
+    const state = restoreState(JSON.stringify({ setup: { ...setup, term: 3 }, data }));
+    expect([state.setup.term, state.setup.lectureCap, state.setup.labCap, state.setup.overflow]).toEqual([3, 30, 24, 0.1]);
+    expect(state.data.registrar).toBeNull();
+  });
+
+  it("stores a registrar file as base64 and reads the same July sections back", () => {
+    const bytes = new Uint8Array(readFileSync("src/data/tcsi-sample.xlsx"));
+    const stored = { name: "tcsi-sample.xlsx", base64: bytesToBase64(bytes) };
+    const state = restoreState(JSON.stringify({ data: { registrar: stored } }));
+    expect(state.data.registrar).toEqual(stored);
+    const file = parseRegistrarXlsx(base64ToBytes(state.data.registrar!.base64), state.data.registrar!.name);
+    expect(file.sections).toHaveLength(161);
+    expect(file.asOf).toBe("2026-07-30 08:30:36 AM");
+  });
+
+  it("drops a registrar value that is not a named base64 file", () => {
+    const state = restoreState(JSON.stringify({ data: { registrar: { name: "x.xlsx", sections: [] } } }));
+    expect(state.data.registrar).toBeNull();
   });
 
   it("keeps a grid that already has a period length", () => {

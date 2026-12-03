@@ -30,6 +30,17 @@ async function shot(page, name) {
   return file;
 }
 
+// Session boxes on the timetable grid that cover part of another; lab groups at the same time sit side by side.
+function overlappingBoxes(page) {
+  return page.locator('[data-testid="tt-grid"] .tt-col').evaluateAll((cols) =>
+    cols.flatMap((col) => {
+      const boxes = [...col.querySelectorAll(".tt-session")].map((el) => ({ id: el.dataset.sessionId, r: el.getBoundingClientRect() }));
+      const cross = (a, b) => a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5 && a.left < b.right - 0.5 && b.left < a.right - 0.5;
+      return boxes.filter((b, i) => boxes.slice(0, i).some((o) => cross(b.r, o.r))).map((b) => b.id);
+    }),
+  );
+}
+
 async function freshPage(browser) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
   const page = await context.newPage();
@@ -83,7 +94,7 @@ const phases = {
   async phase2(browser) {
     const { context, page, errors } = await freshPage(browser);
     await page.getByRole("tab", { name: /Setup/ }).click();
-    const expectedCounts = { "BSME 1-A": 17, "BSME 2-A": 21, "BSMFGE 4-A": 14, "BSNRGE 4-A": 2 };
+    const expectedCounts = { "BSME 1-A": 18, "BSME 2-A": 25, "BSMFGE 4-A": 16, "BSNRGE 4-A": 3 };
     for (const [id, n] of Object.entries(expectedCounts)) {
       const text = await page.getByTestId(`section-count-${id}`).textContent();
       check(`phase2: ${id} shows ${n} sessions in Term 1`, text === `${id}: ${n} sessions`, text ?? "");
@@ -235,29 +246,18 @@ const phases = {
       const num = async (id) => Number((await page.getByTestId(id).textContent()).replace(/,/g, ""));
       return { placed: await num("tt-placed"), unplaced: await num("tt-unplaced-count"), ms: await num("tt-elapsed") };
     };
-    const gridOverlaps = () =>
-      page.locator('[data-testid="tt-grid"] .tt-col').evaluateAll((cols) =>
-        cols.flatMap((col) => {
-          const boxes = [...col.querySelectorAll(".tt-session")].map((el) => ({
-            id: el.dataset.sessionId,
-            top: parseFloat(el.style.top),
-            bottom: parseFloat(el.style.top) + parseFloat(el.style.height),
-          }));
-          boxes.sort((a, b) => a.top - b.top);
-          return boxes.slice(1).filter((b, i) => b.top < boxes[i].bottom).map((b) => b.id);
-        }),
-      );
+    const gridOverlaps = () => overlappingBoxes(page);
     const sessionsOnGrid = () => page.locator('[data-testid="tt-grid"] [data-testid="tt-session"]').count();
 
     const first = await generate();
-    check("phase4: Term 2 generates with every session placed", first.placed === 160 && first.unplaced === 0, `${first.placed} placed, ${first.unplaced} unplaced`);
+    check("phase4: Term 2 generates with every session placed", first.placed === 187 && first.unplaced === 0, `${first.placed} placed, ${first.unplaced} unplaced`);
     check("phase4: the scheduler runs in a background worker", workers.some((u) => u.includes("scheduler.worker")), workers.join(", "));
     check("phase4: generation is under 2 seconds", first.ms < 2000, `${first.ms} ms`);
 
     await page.getByLabel("Section").selectOption("BSME 1-A");
     const bsme1a = await sessionsOnGrid();
     const summary = await page.getByTestId("tt-summary").textContent();
-    check("phase4: BSME 1-A grid shows all 17 of its Term 2 sessions", bsme1a === 17 && summary.startsWith("17 sessions"), `${bsme1a} on grid; ${summary}`);
+    check("phase4: BSME 1-A grid shows all 20 of its Term 2 sessions", bsme1a === 20 && summary.startsWith("20 sessions"), `${bsme1a} on grid; ${summary}`);
     check("phase4: BSME 1-A grid has no overlapping sessions", (await gridOverlaps()).length === 0);
     await page.locator('[data-testid="tt-grid"] [data-testid="tt-session"]').first().click();
     const details = await page.getByTestId("selected-card").textContent();
@@ -450,7 +450,7 @@ const phases = {
       `${JSON.stringify(lectureAfter)} / ${JSON.stringify(otherAfter)}`,
     );
     const placedAfter = await page.getByTestId("tt-placed").textContent();
-    check("phase5: everything else is still placed", placedAfter === "160", `${placedAfter} placed`);
+    check("phase5: everything else is still placed", placedAfter === "187", `${placedAfter} placed`);
 
     await page.waitForTimeout(300);
     await page.reload();
@@ -542,7 +542,7 @@ const phases = {
       names.length === sectionCount && names.includes("BSME 1-A.csv") && zippedRows === placed && Object.values(zipped).every((rows) => rows[0][0] === "Section"),
       `${names.length} files for ${sectionCount} sections, ${zippedRows} rows`,
     );
-    check("phase6: BSME 1-A's file has its 17 sessions", zipped["BSME 1-A.csv"].length - 1 === 17);
+    check("phase6: BSME 1-A's file has its 20 sessions", zipped["BSME 1-A.csv"].length - 1 === 20);
 
     await page.getByLabel("Room to export").selectOption({ label: "MME Lab 1" });
     const roomFile = await save("Download room");
@@ -626,6 +626,66 @@ const phases = {
     await card.scrollIntoViewIfNeeded();
     await card.screenshot({ path: path.join(SHOTS, "phase8-alignment-conflicts.png") });
     check("phase8: no console errors", errors.length === 0, errors.join(" | "));
+    await context.close();
+  },
+
+  async phase9(browser) {
+    const { context, page, errors } = await freshPage(browser);
+    await page.getByRole("tab", { name: /Setup/ }).click();
+    const sessionCount = () => page.getByTestId("section-count-BSME 1-A").textContent();
+    const twoGroups = await sessionCount();
+    await page.getByLabel("Lab cap").fill("40");
+    const oneGroup = await sessionCount();
+    await page.getByLabel("Lab cap").fill("24");
+    check(
+      "phase9: a 40-student section's lab splits into 2 groups at a lab cap of 24 and stays whole at 40",
+      twoGroups === "BSME 1-A: 18 sessions" && oneGroup === "BSME 1-A: 17 sessions",
+      `${twoGroups} / ${oneGroup}`,
+    );
+
+    await page.getByRole("tab", { name: /Data/ }).click();
+    const card = page.getByTestId("registrar");
+    await card.getByTestId("registrar-input").setInputFiles(path.join(ROOT, "src/data/tcsi-sample.xlsx"));
+    await card.getByTestId("registrar-added").waitFor();
+    const stats = await card
+      .locator(".stat")
+      .evaluateAll((els) => els.map((e) => `${e.querySelector(".stat-value").textContent} ${e.querySelector(".stat-label").textContent}`));
+    const expected = [
+      "161 section rows",
+      "4 abolished, skipped",
+      "176 of 176 meetings on the period grid",
+      "117 active undergraduate sections",
+      "59 off-term sections",
+      "0 over the cap at 10% overflow",
+    ];
+    check("phase9: the July registrar file reads as 161 rows, 4 abolished, 176 of 176 meetings on the grid, 117 undergraduate, 59 off-term, 0 over the cap", JSON.stringify(stats) === JSON.stringify(expected), stats.join("; "));
+    const added = await card.getByTestId("registrar-added").textContent();
+    const notAdded = await card.locator("li").count();
+    check("phase9: 51 of 59 off-term sections join the Term 1 plan, and the other 8 are listed", added.startsWith("51 of 59 off-term sections are in the Term 1 plan.") && notAdded === 8, `${added} (${notAdded} listed)`);
+    await card.scrollIntoViewIfNeeded();
+    await card.screenshot({ path: path.join(SHOTS, "phase9-registrar-card.png") });
+
+    await page.waitForTimeout(300);
+    await page.reload();
+    await page.getByRole("tab", { name: /Data/ }).click();
+    const kept = await page.getByTestId("registrar-added").textContent();
+    check("phase9: the registrar file survives a reload", kept === added, kept);
+
+    await page.getByRole("tab", { name: /Timetable/ }).click();
+    await page.getByRole("button", { name: "Generate timetable" }).click();
+    await page.getByTestId("tt-status").waitFor();
+    const placed = await page.getByTestId("tt-placed").textContent();
+    const unplaced = await page.getByTestId("tt-unplaced-count").textContent();
+    check("phase9: Term 1 with the off-term sections places all 321 sessions", placed === "321" && unplaced === "0", `${placed} placed, ${unplaced} unplaced`);
+    await page.getByLabel("Section").selectOption("ME133-3 E01");
+    const offTerm = await page.locator('[data-testid="tt-grid"] [data-testid="tt-session"]').count();
+    check("phase9: off-term section ME133-3 E01 has its 3 lecture meetings on the grid", offTerm === 3, `${offTerm} sessions`);
+    await page.getByLabel("Section").selectOption("BSME 2-A");
+    const overlaps = await overlappingBoxes(page);
+    check("phase9: BSME 2-A's grid, with its lab groups, has no overlapping boxes", overlaps.length === 0, overlaps.join(", "));
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await shot(page, "phase9-bsme2a-lab-groups");
+    check("phase9: no console errors", errors.length === 0, errors.join(" | "));
     await context.close();
   },
 };

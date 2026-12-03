@@ -38,6 +38,29 @@ export interface WeekGridProps {
   footer?: ReactNode;
 }
 
+/** Side-by-side lanes for items that overlap on one day, such as a section's lab groups meeting at once. */
+function laneLayout(items: readonly GridItem[]): Map<string, { lane: number; lanes: number }> {
+  const out = new Map<string, { lane: number; lanes: number }>();
+  let cluster: { id: string; lane: number }[] = [];
+  let laneEnds: number[] = [];
+  let clusterEnd = Number.NEGATIVE_INFINITY;
+  const flush = () => {
+    for (const c of cluster) out.set(c.id, { lane: c.lane, lanes: laneEnds.length });
+    cluster = [];
+    laneEnds = [];
+  };
+  for (const it of [...items].sort((a, b) => a.start - b.start || a.id.localeCompare(b.id))) {
+    if (it.start >= clusterEnd) flush();
+    const free = laneEnds.findIndex((end) => end <= it.start);
+    const lane = free < 0 ? laneEnds.length : free;
+    laneEnds[lane] = it.start + it.minutes;
+    cluster.push({ id: it.id, lane });
+    clusterEnd = Math.max(clusterEnd, it.start + it.minutes);
+  }
+  flush();
+  return out;
+}
+
 export function WeekGrid({
   grid,
   items,
@@ -93,59 +116,68 @@ export function WeekGrid({
           </span>
         ))}
       </div>
-      {days.map((d) => (
-        <div
-          key={d}
-          className="tt-col"
-          data-day={d}
-          style={{ height }}
-          onDragOver={onDragOverSlot ? (e) => onDragOverSlot(d, slotFromEvent(e), e) : undefined}
-          onDrop={onDropSlot ? (e) => onDropSlot(d, slotFromEvent(e), e) : undefined}
-        >
-          {shaded
-            .filter((b) => b.day === d)
-            .map((b, k) => (
-              <div key={k} className="tt-blocked" style={{ top: y(b.start), height: y(b.end) - y(b.start) }} />
-            ))}
-          {items
-            .filter((it) => it.day === d)
-            .map((it) => (
+      {days.map((d) => {
+        const dayItems = items.filter((it) => it.day === d);
+        const lanes = laneLayout(dayItems);
+        return (
+          <div
+            key={d}
+            className="tt-col"
+            data-day={d}
+            style={{ height }}
+            onDragOver={onDragOverSlot ? (e) => onDragOverSlot(d, slotFromEvent(e), e) : undefined}
+            onDrop={onDropSlot ? (e) => onDropSlot(d, slotFromEvent(e), e) : undefined}
+          >
+            {shaded
+              .filter((b) => b.day === d)
+              .map((b, k) => (
+                <div key={k} className="tt-blocked" style={{ top: y(b.start), height: y(b.end) - y(b.start) }} />
+              ))}
+            {dayItems.map((it) => {
+              const lane = lanes.get(it.id);
+              const side =
+                lane && lane.lanes > 1
+                  ? { left: `calc(3px + ${lane.lane} * (100% - 6px) / ${lane.lanes})`, right: "auto", width: `calc((100% - 6px) / ${lane.lanes} - 2px)` }
+                  : {};
+              return (
+                <div
+                  key={it.id}
+                  className={`tt-session ${it.className}${it.selected ? " selected" : ""}${draggingId === it.id ? " dragging" : ""}`}
+                  style={{ top: y(it.start) + 1, height: (it.minutes / grid.slotMinutes) * slotHeight - 2, ...side }}
+                  title={it.title}
+                  data-session-id={it.id}
+                  data-testid="tt-session"
+                  draggable={draggable}
+                  onDragStart={onDragStart ? (e) => onDragStart(it.id, e) : undefined}
+                  onDragEnd={onDragEnd}
+                  onClick={onSelect ? () => onSelect(it.id) : undefined}
+                >
+                  <strong>{it.lines[0]}</strong>
+                  {it.lines.slice(1).map((l, k) => (
+                    <span key={k} className="tt-line">
+                      {l}
+                    </span>
+                  ))}
+                  {it.pinned && (
+                    <span className="pin" aria-label="pinned">
+                      📌
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+            {ghost && ghost.day === d && (
               <div
-                key={it.id}
-                className={`tt-session ${it.className}${it.selected ? " selected" : ""}${draggingId === it.id ? " dragging" : ""}`}
-                style={{ top: y(it.start) + 1, height: (it.minutes / grid.slotMinutes) * slotHeight - 2 }}
-                title={it.title}
-                data-session-id={it.id}
-                data-testid="tt-session"
-                draggable={draggable}
-                onDragStart={onDragStart ? (e) => onDragStart(it.id, e) : undefined}
-                onDragEnd={onDragEnd}
-                onClick={onSelect ? () => onSelect(it.id) : undefined}
+                className={`tt-ghost${ghost.clash ? " clash" : ""}`}
+                data-testid="tt-ghost"
+                style={{ top: y(ghost.start) + 1, height: (ghost.minutes / grid.slotMinutes) * slotHeight - 2 }}
               >
-                <strong>{it.lines[0]}</strong>
-                {it.lines.slice(1).map((l, k) => (
-                  <span key={k} className="tt-line">
-                    {l}
-                  </span>
-                ))}
-                {it.pinned && (
-                  <span className="pin" aria-label="pinned">
-                    📌
-                  </span>
-                )}
+                {ghost.label}
               </div>
-            ))}
-          {ghost && ghost.day === d && (
-            <div
-              className={`tt-ghost${ghost.clash ? " clash" : ""}`}
-              data-testid="tt-ghost"
-              style={{ top: y(ghost.start) + 1, height: (ghost.minutes / grid.slotMinutes) * slotHeight - 2 }}
-            >
-              {ghost.label}
-            </div>
-          )}
-        </div>
-      ))}
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
