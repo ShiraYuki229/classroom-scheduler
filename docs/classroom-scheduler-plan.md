@@ -7,34 +7,35 @@ cursor:
 
 **Goal.** A webpage that turns the MME curriculum into a term timetable (which section meets where and when) and shows, in plain numbers, why each course got the slot it did. The priority rules are visible and adjustable.
 
-**Status.** Plan only. Nothing is built yet. The open questions at the end come with recommended defaults, so building can start without waiting on them.
+**Status.** Version 1 is built (phases 1 to 6 below, commit `21d5603`) and published at https://classroom-scheduler-wine.vercel.app. Version 2 is planned and not built. It applies the decisions recorded in section 7, which came from a requirements review in December 2026. Where a version 2 decision replaces a version 1 rule, the version 1 text below says so and points to section 7.
 
 ## 1. What the curriculum file contains
 
 Each row is **one course in one program's curriculum version, at a year level and term**. For example: "BSME, 2025 version, Year 2, Term 1, MATH177 Calculus 2, 3.5 lecture hours, 0 lab hours." The file has 1,252 rows covering 592 distinct course codes.
 
 - **Programs.** BSME (415 rows), BSNRGE (393), BSMFGE (378), plus three graduate programs: MSME, MSME-O, and DME (66 rows together).
-- **Curriculum versions 2023 to 2026.** Each is a complete four-year plan for the three BS programs. The natural reading is that in AY 2026–27, Year 1 students follow the 2026 version, Year 2 the 2025 version, and so on. The scheduler uses this mapping by default, and you can change it.
-- **Hours look like weekly contact hours** (an inference from the numbers). A 3-unit lecture is 4.5 hours a week in the 2026 version and 3.5 in the 2025 version, which fits a 10-week term and a 13-week term respectively. The 2026 version has four terms a year, while 2024 and 2025 have three.
+- **Curriculum versions 2023 to 2026.** Each is a complete four-year plan for the three BS programs. In AY 2026–27, Year 1 students follow the 2026 version, Year 2 the 2025 version, and so on. The scheduler uses this mapping by default, and you can change it.
+- **Hours are weekly contact hours for an 11-week term.** The school runs one 4-term calendar for every student. The 2026 version has four terms a year. The 2023, 2024, and 2025 versions have three, and section 7.2 says how they fit the 4-term calendar. (Version 1 of this plan guessed 10-week and 13-week terms. That guess was wrong.)
 - **Course types.** 852 rows are lecture-only, 238 lab-only, 109 have both, and 53 have no contact hours (exit exams, qualifying exams, research mentoring).
 - **Shared courses.** 88 courses (general education, math, physics, chemistry) appear in all three BS programs.
 - **Owning departments ("Care Taker").** MME owns about 40% of rows. The rest belong to service departments such as MATH, PHYSICS, EECE, DLA, and ATHLETICS.
 - **Prerequisite chains are long.** College Algebra, Trigonometry, and Calculus 1 each unlock about 300 later courses, and the longest chain is 12 courses deep.
 - **Lab rooms are the tight resource.** With one section per program and year level, Term 2 alone needs about 82 hours a week of MME engineering lab time. A room open Monday to Saturday, 7:00 to 21:00, offers 84 hours. Add a second section per cohort and the labs overflow.
 
-### Data problems the app will handle
+### Data problems the app handles
 
 | Problem | How the app handles it |
 | --- | --- |
 | The "Paired" column is empty in every row | Pairs come from the co-requisite column and from code naming: `PHY104` and `PHY104L` are a lecture and its lab. This finds 15 pairs, 5 of them missing from the co-requisite column. |
-| The same course code has different hours in different versions (138 codes) | Hours always come from the row's own version and are never merged. |
+| The same course code has different hours in different versions (138 codes) | Version 1: hours always come from the row's own version. Version 2: a course that exists in the 2026 version uses the 2026 hours (section 7.2). |
 | Department name variants (`DLA - I`, `DLA  - I`, `DAL-1`, `MMES`, one blank) | An editable list of aliases, shown on the Data screen. |
 | Prerequisites written as text (`2nd Year Standing`, `FOR GRADUATING STUDENTS ONLY`) | Kept as notes. They do not block scheduling. |
 | References to codes that don't exist (`ME150-4`, probably `ME150P-4`; `CPE100l`) | Flagged for you to fix, with a suggested match. |
 | Elective placeholders with a blank code or the code `ELECTIVES`, plus 18 elective-pool rows with no year or term | Each placeholder becomes a generic "Professional Elective" slot. You can swap in specific electives. |
 | On-the-job training rows with 250 to 320 total hours, and dissertations at 15 hours | Treated as no-classroom courses and left off the timetable. |
-| Hours like 3.7 or 2.34 that don't fit a clock grid | Rounded up to the next 15 minutes, with the rounding shown. |
+| Hours like 3.7 or 2.34 that don't fit the time grid | Version 1: rounded up to the next 15 minutes. Version 2: rounded to the nearest whole 90-minute period (section 7.1). |
 | Spelling slips in titles ("GEOMMETRY") and stray spaces | The most common spelling is shown, and spaces are trimmed. |
+| Term alignment puts a prerequisite in the same term as its dependent course or later (version 2 only) | Listed on the Data screen for you to fix by hand (section 7.2). |
 
 The full profiling output and the script that produced it are in `/cursor/stores/bc-600b96a1-8e23-4016-8945-e51ccfaf3e6a/internal/scheduler-profiling/`.
 
@@ -42,15 +43,17 @@ The full profiling output and the script that produced it are in `/cursor/stores
 
 ### What gets scheduled
 
-The scheduler works in **sessions**. A session is one weekly meeting of one course for one section. A 4.5-hour lecture becomes two 2¼-hour meetings on paired days (Monday and Thursday, Tuesday and Friday, or Wednesday and Saturday). A lab becomes one continuous block. A **section** is a block of students, such as "BSME 2-A," who take the same courses together.
+The scheduler works in **sessions**. A session is one weekly meeting of one course for one section. A **section** is a group of students who take a course together. Version 1 has only block sections, such as "BSME 2-A". Version 2 adds off-term sections and lab groups (section 7.3).
+
+Version 1 meeting pattern: a 4.5-hour lecture becomes two 2¼-hour meetings on paired days (Monday and Thursday, Tuesday and Friday, or Wednesday and Saturday), and a lab becomes one continuous block. Version 2 replaces this with 90-minute periods (section 7.1).
 
 ### Fixed rules first, then scores
 
 Some things are rules, not priorities:
 
-1. **Pinned sessions go first and never move.** These are sessions you have fixed by hand, or service courses whose times another department has already set.
+1. **Pinned sessions go first and never move.** These are sessions you have fixed by hand.
 2. **A lecture and its lab are scheduled together** as one unit, so the pair is never split across a bad gap.
-3. **Department ownership decides what gets a room, not what goes first.** By default, MME-owned courses get both a time and a room. Service courses (MATH, PHYSICS, and so on) get a time on the section's timetable so students have no clashes, and the owning department assigns the room. You can change which departments get rooms.
+3. **Department ownership decides what gets a room, not what goes first.** By default, MME-owned courses get both a time and a room. Service courses (MATH, PHYSICS, and so on) get a time on the section's timetable so students have no clashes. MME sets these times, and the service departments adapt to them. You can change which departments get rooms.
 
 Everything else is ordered by a **priority score from 0 to 100**. The score is a weighted average of the factors below. Each factor measures one thing on a 0-to-1 scale, and each weight is a slider from 0 to 10.
 
@@ -58,10 +61,11 @@ Everything else is ordered by a **priority score from 0 to 100**. The score is a
 | --- | --- | --- | --- |
 | Room scarcity | Demand for this room type divided by the hours available | Labs are the bottleneck. Lab sessions placed late find no room. | 10 |
 | Coupled courses | Whether the session belongs to a lecture-lab pair or a co-requisite group | A pair needs two slots that fit together, which is harder than finding one. | 7 |
-| Long block | Session length compared with the longest session | A 4½-hour lab block is harder to fit than a 1½-hour lecture. | 6 |
+| Long block | Session length compared with the longest session | A 9-hour lab block is harder to fit than a 1½-hour lecture. | 6 |
 | Graduating year | Year level, with Year 4 highest | Graduating students must not lose a required course. | 5 |
 | Bottleneck course | How many later courses depend on this one | Delaying Calculus 1 delays about 300 downstream courses. | 4 |
 | Many sections | How many sections need the same course | Offering a widely taken course at spread-out times helps irregular students. | 3 |
+| Enrollment (version 2) | The section's student count compared with the largest section | A full section has fewer rooms that seat it. | to be set |
 | Manual boost | Your per-course adjustment, from −5 to +5 | Local knowledge the data lacks, such as a visiting lecturer's availability. | on |
 
 The Priorities screen lists every session in its scheduled order. Each session has a bar showing how much each factor contributed, such as "PHY104L, BSME 1-A: 87 = room scarcity 40 + coupled 25 + long block 22." Moving a slider reorders the list immediately, before anything is scheduled.
@@ -73,45 +77,50 @@ Ties are broken by fewest possible slots, then by course code. The same inputs a
 The scheduler goes down the ordered list. For each session or pair, it considers every combination of day, start time, and room that passes the **hard rules**:
 
 - A room holds one session at a time.
-- A section attends one session at a time.
+- A section attends one session at a time. In version 2, each lab group counts as its own attendee for labs, and every lab group of a section is also busy during that section's lectures.
 - An instructor teaches one session at a time, once faculty are entered.
-- The room type matches the course (a physics lab goes in a physics lab), and the room seats the whole section.
-- The session fits inside the teaching day and avoids blocked times, such as a college-wide activity period.
+- The room type matches the course (a physics lab goes in a physics lab), and the room seats the whole section or lab group.
+- The session fits inside the teaching day and avoids blocked times.
 
 Among the slots that pass, it picks the one that best meets the **preferences**:
 
 - A lab sits on the same day as its lecture, or the next day.
-- A course's two weekly meetings are on non-consecutive days.
-- A section has at most 8 class hours a day, no gap longer than 3 hours, and a lunch break.
+- A course's meetings are on non-consecutive days.
+- A section has at most 8 class hours a day and no gap longer than 3 hours. In version 2, a day that holds one long lab block is exempt from the 8-hour limit.
 - A section's lectures stay in one building where possible.
 - Different sections of a shared course meet at different times.
+- Version 1 also asks for a lunch break between 11:00 and 14:00. Version 2 drops this rule.
 
 When a session fits nowhere, the scheduler tries one swap. It moves a lower-priority session somewhere else if that frees a slot. If the swap fails, the session goes on an **Unplaced** list with the reason in plain words, for example: "No physics lab is free for 4½ hours at a time when BSME 1-A is free. Add a lab, add an evening slot, or lower the priority of BSME 1-A's other labs."
 
+In version 2, the room in each candidate is no longer chosen one session at a time. Section 7.5 describes the room step.
+
 ## 3. Information the curriculum file doesn't have
 
-Each item is an editable table in the app. Each starts with a sensible default and can be imported or exported as a spreadsheet (CSV).
+Each item is an editable table in the app. Each starts with a default and can be imported or exported as a spreadsheet (CSV).
 
 | Missing input | Default | Notes |
 | --- | --- | --- |
-| Term being scheduled and academic year | Term 1, AY 2026–27 | One term at a time. |
-| Which version each year level follows | Year 1 → 2026, Year 2 → 2025, Year 3 → 2024, Year 4 → 2023 | Editable per program. |
-| Sections per program and year | 1 section of 40 students each | Or enter enrollment, and the app computes sections at 40 per section. |
-| Rooms | A clearly labeled sample set: 10 lecture rooms (45 seats), 3 MME engineering labs, 2 computer/drafting labs, and one each of physics, chemistry, and electrical labs (30 to 40 seats) | Replace with the real room list. Each room has a type, a capacity, a building, and blocked times. |
+| Term being scheduled and academic year | Term 1, AY 2026–27 | One term at a time, on the 4-term calendar. |
+| Which version each year level follows | Year 1 → 2026, Year 2 → 2025, Year 3 → 2024, Year 4 → 2023 | Editable per program. Version 2 aligns older versions to 2026 terms (section 7.2). |
+| Block sections per program and year | 1 section of 40 students each | Or enter enrollment, and the app computes sections. Version 2 caps are in section 7.4. |
+| Off-term section demand (version 2) | None until a registrar file is imported | Section 7.4. |
+| Rooms | A labeled sample set: 10 lecture rooms (45 seats), 3 MME engineering labs, 2 computer and drafting labs, and one each of physics, chemistry, and electrical labs (40 seats each) | Replace with the real room list. Each room has a type, a capacity, a building, and blocked times. The registrar file names 34 real rooms but not their seats. |
 | Room type each lab course needs | Guessed from the department and title. For example, PHYSICS courses need a physics lab, and CAD or drawing courses need a computer lab. | You review the guesses once, and the app keeps your answers. |
-| Weekly time grid | Monday to Saturday, 7:00 to 21:00, in 15-minute steps | Blocked times are editable. |
-| Meeting pattern | Lectures twice a week on paired days, labs once as one block | Lectures of 2 hours or less meet once. |
-| Courses to leave off | Zero-hour courses, on-the-job training, dissertations, graduate programs | Graduate programs can be switched on. MSME-O may be online. |
-| Faculty and teaching loads | Not in the first version | Added in a later phase. The hard rule against double-booking an instructor is already part of the design. |
+| Weekly time grid | Version 1: Monday to Saturday, 7:00 to 21:00, in 15-minute steps. Version 2: Monday to Saturday, nine 90-minute periods from 7:30 to 21:00 | Blocked times are editable. |
+| Courses to leave off | Zero-hour courses, on-the-job training, dissertations, graduate programs | Graduate programs can be switched on. MSME-O may be online. Each elective placeholder is one generic slot until you choose specific electives. |
+| Faculty and teaching loads | Not in versions 1 or 2 | The hard rule against double-booking an instructor is already in the scheduler. |
 
 ## 4. The webpage
 
-**Technology.** A static web app built with Vite, React, and TypeScript. It has no server. Your data stays in your browser, saved automatically, and you share results by exporting files. It can be published as a private link through Cursor. The scheduling logic is a separate, tested module that runs in the background, so the page never freezes. With one section per program and year level, a term has about 85 BS course offerings, so even several sections each is a small job for the scheduler.
+**Technology.** A static web app built with Vite, React, and TypeScript. It has no server. Your data stays in your browser, saved automatically, and you share results by exporting files. The scheduling logic is a separate, tested module that runs in a background worker, so the page never freezes.
+
+**Publishing.** The app is published on Vercel at https://classroom-scheduler-wine.vercel.app. The link is public, which differs from the private link version 1 planned. The site ships only the built-in curriculum file, which is also public in the repository. Data you enter stays in your browser and is not uploaded.
 
 **Screens**
 
-1. **Data.** Load the curriculum CSV (the current file is built in). See the health report from section 1, fix aliases and bad references, and choose which programs to include.
-2. **Setup.** Choose the term, the version mapping, section counts, rooms, room types for labs, the time grid, and which departments get rooms.
+1. **Data.** Load the curriculum CSV (the current file is built in). See the health report from section 1, fix aliases and bad references, and choose which programs to include. Version 2 adds the registrar file import and the list of term-alignment conflicts.
+2. **Setup.** Choose the term, the version mapping, section counts, rooms, room types for labs, the time grid, and which departments get rooms. Version 2 adds the lecture cap, the lab cap, and the overflow allowance.
 3. **Priorities.** Set the weight sliders and see the ordered session list with each session's score breakdown. Set per-course boosts and pins.
 4. **Timetable.** Generate a timetable and view it by section (the student's weekly grid) or by room (each room's week). The Unplaced list shows reasons and suggested fixes. Drag a session to move it, with clashes shown live. Pin anything you want kept, then regenerate around it.
 5. **Export.** Download CSV files per section and per room, plus printable weekly grids.
@@ -120,47 +129,111 @@ Each item is an editable table in the app. Each starts with a sensible default a
 
 ## 5. Build phases
 
-Each phase ends in something you can see and check. Phases land in order. Phase 3 can start once phase 2's data types are in place.
+Each phase ends in something you can see and check. Phases land in order.
 
-**Phase 1: Load and clean the curriculum.** This adds the project scaffold, the CSV reader, the cleaning rules, and the Data screen.
-- [ ] Automated check: tests on the real file reproduce the profiling counts (1,252 rows, 592 codes, 15 lecture-lab pairs, every issue in the table above).
-- [ ] Live check: open the page, load the file, and the health report lists each issue with its count.
+### Version 1 (built)
 
-**Phase 2: Setup inputs.** This adds the term choice, version mapping, sections, rooms, and grid, saved in the browser, along with the sample rooms and the lab room-type guesses.
-- [ ] Automated check: Term 1 with default inputs produces the expected session count for each section.
-- [ ] Live check: edit a room, reload the page, and the edit is still there. Import and export of rooms round-trips.
+**Phase 1: Load and clean the curriculum.** Project scaffold, the CSV reader, the cleaning rules, and the Data screen.
 
-**Phase 3: Priority scores.** This adds the factor list, the weighted score, and the Priorities screen.
-- [ ] Automated check: each factor's value on known courses (PHY104L scores high on room scarcity, MATH176 high on bottleneck), and scores stay within 0 to 100.
-- [ ] Live check: raise "Room scarcity" and lab sessions move to the top. Set it to 0 and they drop.
+**Phase 2: Setup inputs.** Term choice, version mapping, sections, rooms, and grid, saved in the browser, with the sample rooms and the lab room-type guesses.
 
-**Phase 4: The scheduler.** This adds placement with the one-swap repair, the Unplaced reasons, and the Timetable screen with section and room views.
-- [ ] Automated check: on the real curriculum, with many random weight settings, no generated timetable breaks a hard rule, and the same inputs always give the same timetable.
-- [ ] Live check: generate Term 2 with the sample rooms and inspect the BSME 1-A grid and one lab's grid. Remove a lab, and the Unplaced list explains the affected sessions.
-- [ ] Speed check: measure the time to generate one term with 3 sections per cohort. It fails above 2 seconds.
+**Phase 3: Priority scores.** The factor list, the weighted score, and the Priorities screen.
 
-**Phase 5: Manual edits.** This adds dragging sessions to move them, pinning, and regenerating around pinned sessions.
-- [ ] Automated check: pinned sessions keep their slot on regeneration.
-- [ ] Live check: drag a lecture onto a section's existing class, and the clash is shown and the move is refused. Pin a session, regenerate, and it stays put.
-- [ ] Your review before release, because this phase changes how the page is used.
+**Phase 4: The scheduler.** Placement with the one-swap repair, the Unplaced reasons, and the Timetable screen with section and room views.
 
-**Phase 6: Export and publish.** This adds CSV export per section and per room, printable grids, and a published private link.
-- [ ] Live check: exported files open in a spreadsheet, and a printed section grid fits one page.
+**Phase 5: Manual edits.** Dragging sessions to move them, pinning, and regenerating around pinned sessions.
 
-**Later: faculty.** Add instructors, their teaching loads, and their availability, which switches on the instructor rule.
+**Phase 6: Export and publish.** CSV export per section and per room, printable grids, and the published link.
+
+Version 1 passes 77 automated tests in 6 files. The phase 4 speed check (one term with 3 sections per cohort in under 2 seconds) and the phase 5 live checks have not been run on the published site.
+
+### Version 2 (planned)
+
+Phases 7 and 8 change the data shapes that phases 9 to 11 depend on, so they land first.
+
+**Phase 7: Period grid and meeting patterns.** Sessions last whole 90-minute periods and start on period boundaries. Lecture patterns and long lab blocks follow section 7.1. The lunch rule is removed.
+- [ ] Automated check: every generated session starts at one of the nine period starts and ends on a period boundary.
+- [ ] Automated check: a 4.5-hour lecture is placed as 1+1+1, 2+1, or 3 periods. A 9-hour lab is one 6-period block on one day.
+- [ ] Automated check: on the registrar file, 196 of 196 meeting lines start and end on a period boundary.
+
+**Phase 8: Term alignment for older curricula.** Section 7.2.
+- [ ] Automated check: on the built-in curriculum, 15 courses move term, and the Data screen lists 14 prerequisite conflicts (6 in BSME Year 2, 6 in BSMFGE Year 2, 2 in BSNRGE Year 2).
+- [ ] Live check: open the Data screen and see the 14 conflicts, each with both course codes and terms.
+
+**Phase 9: Sections from enrollment.** Registrar file import, off-term sections, lab groups, caps, and overflow. Section 7.3 and section 7.4.
+- [ ] Automated check: importing the registrar file reads 189 section rows, skips 17 abolished sections, and keeps each line of a multi-line cell as a separate meeting.
+- [ ] Automated check: a 40-student section gets 2 lab groups at a lab cap of 24.
+- [ ] Automated check: on the registrar file at 10% overflow, 19 of 138 active undergraduate sections are over their cap.
+
+**Phase 10: Room step with the Hungarian algorithm.** Section 7.5.
+- [ ] Automated check: on random cases with up to 7 sessions and 7 rooms, the room step finds the same lowest total cost as trying every arrangement.
+- [ ] Automated check: on the built-in curriculum with the sample rooms, version 2 leaves no more sessions unplaced than the version 1 scheduler does on the same inputs.
+- [ ] Automated check: the same inputs always give the same room assignment.
+
+**Phase 11: Enrollment as a priority factor.** Section 7.4.
+- [ ] Automated check: with every other weight at 0, sessions order by enrollment, largest first.
+- [ ] Live check: raise the enrollment slider, and full sections move up the Priorities list.
+
+**Later: faculty.** Add instructors, their teaching loads, and their availability, which switches on the instructor rule. Faculty assignment is a candidate second use of the Hungarian algorithm.
 
 ## 6. Open questions
 
 Each question would change the design. Building starts with the recommended default unless you say otherwise.
 
-1. **Which version does each year level follow, and which term comes first?** Default: Year N follows version 2027 minus N, starting with Term 1 of AY 2026–27.
-2. **Does the school run three or four terms, and are the hours weekly?** The 2026 version has four terms, and the 2024 and 2025 versions have three, so Term 4 would include only Year 1. Default: hours are weekly contact hours, and each term is scheduled on its own.
-3. **Which courses does MME assign rooms for?** Default: MME-owned courses get a time and a room. Service-department courses get a time only, or are pinned if that department has already set the times.
-4. **What rooms and labs are there, and which lab does each lab course use?** Default: the labeled sample rooms and the guessed lab types, to be replaced with the real list.
-5. **How many sections per program and year, and how large?** Default: 1 section of 40 students, or enrollment divided by 40 when enrollment is entered.
-6. **Can students from different programs share a section of a common course, such as Calculus?** Default: no. Each section keeps its own block timetable.
-7. **Should faculty be in the first version?** Default: no. Faculty come in the later phase.
-8. **What meeting pattern and teaching hours apply?** Default: lectures twice a week on paired days, labs once as one block, Monday to Saturday, 7:00 to 21:00.
-9. **Are graduate programs and electives included?** Default: graduate programs are off. Each elective placeholder is one generic slot until you choose specific electives.
-10. **What was the "Paired" column meant to hold?** Default: once it's filled in, paired courses are scheduled back-to-back, the same as a lecture and its lab.
-11. **Do graduating students come first?** Default: yes, at a moderate weight (5 out of 10) that you can adjust.
+1. **Where does enrollment come from when you plan a future term?** The registrar file is exported after registration, so it can't size the next term's sections on its own. Options: import the previous term's file as a forecast, type projected headcounts per course, or import the real file once registration closes. Default: import the previous term's file as a forecast.
+2. **How many seats does each real room have?** The registrar file names 34 rooms (in the N, NW, SW, and W buildings) but has no capacities. The room step needs seat counts. Default: keep the sample rooms until a room list with seats is loaded.
+3. **Do a section's lab groups meet at the same time or at different times?** Default: the scheduler chooses (section 7.3).
+4. **Do 2026 hours apply to every course that exists in 2026, or only when the course is in the same year level?** Default: every course that exists in 2026 (section 7.2).
+5. **How much overflow is allowed before a new section opens?** Default: 10%, editable (section 7.4).
+6. **Should small sections merge?** The registrar file has 21 active undergraduate sections with fewer than 10 students. Default: no merging. The app reports them.
+7. **How are online and field meetings scheduled?** The registrar file has 29 online and 25 field meeting lines that need a time but no room, including courses that meet once in a room and once online. Default: version 2 schedules every meeting in a room. Online and field meetings are a later phase.
+8. **Can students from different programs share a section of a common course, such as Calculus?** Answered: no for block sections. Off-term sections are per course and can mix programs, as they do in the registrar file.
+9. **What was the "Paired" column meant to hold?** Default: once it's filled in, paired courses are scheduled back-to-back, the same as a lecture and its lab.
+
+## 7. Version 2 decisions
+
+These decisions came from a requirements review in December 2026. The sample period template is `Exit Exam Schedule Template - Quarter.xlsx`. The enrollment example is the registrar's Tabulated Course Schedule Information for 2026 Term 1 (`TCSI_20261002123306.xlsx`, exported 2026-10-02), which lists 189 sections of the School of Mechanical, Manufacturing, and Energy Engineering.
+
+### 7.1 Periods and meeting patterns
+
+- **Periods.** A day has nine 90-minute periods starting at 7:30, 9:00, 10:30, 12:00, 13:30, 15:00, 16:30, 18:00, and 19:30. The last period ends at 21:00. Every session starts on a period boundary and lasts whole periods. All 196 meeting lines in the registrar file follow this grid.
+- **Hours to periods.** A course's weekly hours become periods by rounding to the nearest whole period, with a minimum of 1 period. An exact half rounds up. 3.5 hours and 2.34 hours both become 2 periods (3 hours). This rounding gives some older courses up to half an hour less class time a week. The Data screen lists those courses.
+- **Lectures.** A 3-period (4.5-hour) lecture meets in any of three patterns: three 1-period meetings on three days, a 2-period and a 1-period meeting on two days, or one 3-period block. The scheduler picks the pattern with the lowest preference cost. In the 2026 version, 213 of 215 lecture rows are 1, 2, or 3 periods.
+- **Long labs.** A lab meets in one block on one day, up to 6 periods (9 hours). That day is exempt from the 8-hour daily limit. The registrar file has 11 such 9-hour lab days, for example 7:30 to 16:30.
+- **Daily limits.** At most 8 class hours a day and no gap longer than 3 hours stay as fixed preferences. The lunch preference is removed.
+
+### 7.2 Older curricula on the 4-term calendar
+
+- **Term.** A 2023, 2024, or 2025 course takes the term it has in the 2026 version, but only when the 2026 version has the same course code in the same program and the same year level. Otherwise the course keeps its own term.
+- **Hours.** A course that exists in the 2026 version uses the 2026 weekly hours. A course with no 2026 version keeps its own hours.
+- **Measured effect on the built-in curriculum.** 15 courses move, all in Year 2 and Year 3. The moves create 14 prerequisite conflicts, where a prerequisite lands in the same term as its dependent course or later: 6 in BSME Year 2, 6 in BSMFGE Year 2, and 2 in BSNRGE Year 2. The curriculum file has none of these conflicts before alignment. Example: PHY105 moves from Term 2 to Term 1 for BSME Year 2, while its prerequisite PHY104 stays in Term 1.
+- **Load.** BSME Year 2 Term 1 grows from 30.8 to 47.3 weekly class hours. The 8-hour daily limit over six days allows 48.
+- **Handling.** The app applies the moves and lists the conflicts on the Data screen. You fix them by hand.
+- **Separate data issue.** BSMFGE Year 3 Term 3 (2024 version) already lists 70.4 weekly class hours before alignment, more than a 48-hour week holds. The cause is not yet checked. Elective alternatives listed in the same term are a likely cause.
+
+### 7.3 Sections and lab groups
+
+- **Two kinds of section.** Block sections carry regular students through their program's term, one block per program and year, as in version 1. Off-term sections are per course, sized by enrollment, and can mix programs. In the registrar file, 77 of 138 active undergraduate sections are off-term (the `E` section prefix).
+- **Lab groups.** A section splits into lab groups of at most the lab cap. Each lab group is its own lab session. A 40-student section at a lab cap of 24 has 2 lab groups. The scheduler decides whether a section's lab groups meet at the same time in different rooms or at different times.
+
+### 7.4 Enrollment
+
+Enrollment acts in three places.
+
+1. **Section count.** Sections per course = enrollment divided by (cap × (1 + overflow)), rounded up. Default caps: 30 for lectures and 24 for labs. These are the most common caps in the registrar file: 99 of 138 sections have 30, and 18 of 26 lab sections have 24. Orientation courses use 40.
+2. **Room fit.** The room step prefers the smallest room that seats the section's actual enrollment.
+3. **Priority.** A new "Enrollment" factor ranks larger sections earlier.
+
+**Overflow.** A soft cap allows overflow before another section opens. The default is 10%, editable on the Setup screen. In the registrar file, 34 of 138 active undergraduate sections are over their cap. At 10% overflow, 19 are over. At 20%, 4 are over. The largest real overflow is 40 students in a 30-slot section (ME133-3 E01).
+
+### 7.5 Room step with the Hungarian algorithm
+
+The Hungarian algorithm finds the lowest-cost one-to-one matching between two sets. Here the sets are sessions and rooms.
+
+- **Where it runs.** The scheduler still chooses each session's day and periods. For each day and period, the room step matches the sessions that start in that period to the rooms that are free for their whole length. Sessions that started in an earlier period keep their room. The matching is optimal for the sessions that start in a period, given the rooms already held. It is not proven optimal across a whole day.
+- **Cost of a pairing.** The existing room costs: spare seats (which favors the smallest room that fits) and a lecture held outside the section's usual building.
+- **Pairings not allowed.** The wrong room type, or fewer seats than the section or lab group needs.
+- **Feasibility during placement.** A candidate time is accepted only if every session that starts in that period can still get a room. This replaces version 1's choice of a room one session at a time, where an early session could take a lab that a later session needed more.
+- **Who is left out.** Sessions that need a time but no room, mainly service-department courses, do not enter the matching.
+- **What it does not do.** It does not choose days or periods. Those choices are linked across sessions by the section-clash, meeting-day, and daily-hour rules, which a one-to-one matching can't express.
+- **Ties.** Ties are broken by session ID, then by room ID, so the same inputs always give the same rooms.
