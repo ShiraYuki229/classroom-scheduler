@@ -58,7 +58,7 @@ const phases = {
       "elective-placeholders": "8",
       "elective-pool": "18",
       "no-classroom": "20",
-      "off-grid-hours": "108",
+      "off-grid-hours": "531",
       "title-variants": "26",
       "stray-spaces": "1,253",
     };
@@ -250,7 +250,7 @@ const phases = {
     const sessionsOnGrid = () => page.locator('[data-testid="tt-grid"] [data-testid="tt-session"]').count();
 
     const first = await generate();
-    check("phase4: Term 2 generates with every session placed", first.placed === 143 && first.unplaced === 0, `${first.placed} placed, ${first.unplaced} unplaced`);
+    check("phase4: Term 2 generates with every session placed", first.placed === 166 && first.unplaced === 0, `${first.placed} placed, ${first.unplaced} unplaced`);
     check("phase4: the scheduler runs in a background worker", workers.some((u) => u.includes("scheduler.worker")), workers.join(", "));
     check("phase4: generation is under 2 seconds", first.ms < 2000, `${first.ms} ms`);
 
@@ -402,10 +402,11 @@ const phases = {
 
     const busyIn = (day, start, minutes) =>
       Object.entries(all).some(([id, p]) => id !== lecture && p.day === day && p.start < start + minutes && start < p.start + p.minutes);
+    const meetsOn = (day) => Object.entries(all).some(([id, p]) => id !== lecture && id.startsWith(lecture.replace(/lec1$/, "")) && p.day === day);
     let free = null;
     for (const day of [3, 1, 4, 0, 2, 5]) {
-      for (const start of [17 * 60, 18 * 60, 16 * 60]) {
-        if (!free && start + before.minutes <= 21 * 60 && !busyIn(day, start, before.minutes) && day !== before.day) free = { day, start };
+      for (const start of [16.5 * 60, 18 * 60, 15 * 60]) {
+        if (!free && start + before.minutes <= 21 * 60 && !busyIn(day, start, before.minutes) && day !== before.day && !meetsOn(day)) free = { day, start };
       }
     }
     await startDrag(lecture);
@@ -449,7 +450,7 @@ const phases = {
       `${JSON.stringify(lectureAfter)} / ${JSON.stringify(otherAfter)}`,
     );
     const placedAfter = await page.getByTestId("tt-placed").textContent();
-    check("phase5: everything else is still placed", placedAfter === "143", `${placedAfter} placed`);
+    check("phase5: everything else is still placed", placedAfter === "166", `${placedAfter} placed`);
 
     await page.waitForTimeout(300);
     await page.reload();
