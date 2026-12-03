@@ -19,7 +19,8 @@ A Vite + React + TypeScript web app that turns the MME curriculum (`src/data/mme
 | Phase 7: 90-minute period grid | `feat/period-grid` (PR #2 into `plan/v2-decisions`) | 11 commits, review findings fixed, open, not merged |
 | Phase 8: Term alignment | `cursor/phase-8-term-alignment-db4c` | Implemented; land then continue 9–11 |
 | Phase 9: Registrar sections | `cursor/phase-9-registrar-sections-db4c` | Implemented, not merged |
-| Phases 10 to 11 | none | Not started |
+| Phase 10: Hungarian rooms | `cursor/phase-10-hungarian-rooms-db4c` | Implemented, not merged |
+| Phase 11 | none | Not started |
 
 PR #2 is stacked on PR #1. Merge #1 first, then retarget #2 to `main`. Use squash merge for #2: its first two commits change shared types and do not build on their own.
 
@@ -54,6 +55,13 @@ Full text is in plan section 7. Summary:
 
 Measured: Terms 1 to 3 at 3 sections per cohort generate in about 100 to 145 ms.
 
+## What phase 10 changed (in code)
+
+- `src/domain/hungarian.ts` exports `minCostAssignment`. Each row gets a distinct column. A non-finite cost is forbidden. If some row cannot be matched, the result is null. Equal totals use the lexicographically smallest assignment.
+- For a candidate period, the scheduler builds that cost matrix from `roomPenalty` and rejects the period when the match is infeasible. On commit it runs the match again and rewrites the rooms of sessions that start in that period. A back-to-back meeting keeps its sibling's room. A pin that names a room keeps that room. Sessions with `getsRoom === false` stay out of the match.
+- When two assignments have the same room cost, a session keeps the room it already has. That stops an equal-cost swap from blocking a later, longer session.
+- `scheduleWithGreedyRooms` is the previous room picker, on the same search, for the phase 10 comparison.
+
 ## What phase 9 changed (in code)
 
 - `src/domain/registrar.ts` reads a TCSI `.xlsx` through the ZIP reader. There is no new dependency.
@@ -65,7 +73,7 @@ Measured: Terms 1 to 3 at 3 sections per cohort generate in about 100 to 145 ms.
 ## Known gaps and facts to keep
 
 - Export lists a back-to-back block as separate one-period rows. A later change should merge them.
-- Term 2 with 3 sections per cohort leaves 3 to 5 sessions unplaced (long MME labs, only 3 MME labs).
+- Term 2 with 3 sections per cohort leaves 39 sessions unplaced with the sample rooms, under both the Hungarian room step and the greedy room picker (long MME labs, only 3 MME labs).
 - BSMFGE Year 3 Term 3 (2024 version) already lists 70.4 weekly class hours before alignment. Cause unchecked.
 - A saved grid with `slotMinutes` but no `days` crashes term building. No version writes that shape. Not fixed.
 - The Vercel site runs phase 7 from `feat/period-grid` at `1ab835b`. Later merges do not redeploy it (no Git link); redeploy by CLI.
@@ -77,7 +85,7 @@ Measured: Terms 1 to 3 at 3 sections per cohort generate in about 100 to 145 ms.
 1. Merge PR #1, then PR #2 (squash). Redeploy to Vercel from the merged code.
 2. Phase 8 (done on branch): term alignment plus the Data screen list of 14 conflicts (6 BSME Year 2, 6 BSMFGE Year 2, 2 BSNRGE Year 2). 15 courses move under the default version mapping.
 3. Phase 9 is implemented on `cursor/phase-9-registrar-sections-db4c`. The October export `TCSI_20261002123306.xlsx` was not available. Tests use `src/data/tcsi-sample.xlsx` (July `TCSI_20260730083036`, as of 2026-07-30): 161 rows, 4 abolished, 176 of 176 meetings on the period grid, 117 active undergraduate sections, 59 with an E section code, 0 over the cap at 10% overflow. Plan section 7 still quotes the October counts.
-4. Phase 10: Hungarian room step.
+4. Phase 10 is implemented on `cursor/phase-10-hungarian-rooms-db4c`. The scheduler still chooses the day and period. At each period start, `minCostAssignment` matches sessions that start then and need a room. `scheduleWithGreedyRooms` keeps the old one-session room picker for the unplaced comparison.
 5. Phase 11: enrollment priority factor.
 6. Later: faculty, online and field meetings (29 online and 25 field lines in the registrar file).
 

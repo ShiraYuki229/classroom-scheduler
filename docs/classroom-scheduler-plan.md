@@ -166,9 +166,9 @@ Phases 7 and 8 change the data shapes that phases 9 to 11 depend on, so they lan
 - [x] Automated check: on the July file at 10% overflow, 0 of 117 active undergraduate sections are over their cap.
 
 **Phase 10: Room step with the Hungarian algorithm.** Section 7.5.
-- [ ] Automated check: on random cases with up to 7 sessions and 7 rooms, the room step finds the same lowest total cost as trying every arrangement.
-- [ ] Automated check: on the built-in curriculum with the sample rooms, version 2 leaves no more sessions unplaced than the version 1 scheduler does on the same inputs.
-- [ ] Automated check: the same inputs always give the same room assignment.
+- [x] Automated check: on random cases with up to 7 sessions and 7 rooms, the room step finds the same lowest total cost as trying every arrangement.
+- [x] Automated check: on the built-in curriculum with the sample rooms, version 2 leaves no more sessions unplaced than the version 1 scheduler does on the same inputs.
+- [x] Automated check: the same inputs always give the same room assignment.
 
 **Phase 11: Enrollment as a priority factor.** Section 7.4.
 - [ ] Automated check: with every other weight at 0, sessions order by enrollment, largest first.

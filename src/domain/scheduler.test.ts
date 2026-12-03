@@ -3,9 +3,9 @@ import curriculumCsv from "../data/mme-curriculum.csv?raw";
 import { BS_PROGRAMS, cleanCurriculum } from "./curriculum";
 import { FACTORS, MAX_BOOST, prioritize, type Weights } from "./priority";
 import { mulberry32 } from "./random";
-import { schedule, type Placement, type ScheduleInput } from "./scheduler";
+import { schedule, scheduleWithGreedyRooms, type Placement, type ScheduleInput } from "./scheduler";
 import { buildTerm, type Session } from "./sessions";
-import { DEFAULT_SETUP, YEAR_LEVELS, type Room, type Setup } from "./setup";
+import { DEFAULT_SETUP, YEAR_LEVELS, type Grid, type Room, type Setup } from "./setup";
 import { validateTimetable } from "./validate";
 
 const curriculum = cleanCurriculum(curriculumCsv);
@@ -150,11 +150,12 @@ describe("generated timetables never break a hard rule", () => {
 });
 
 describe("determinism and speed", () => {
-  it("gives the same timetable for the same inputs", () => {
+  it("gives the same timetable and room assignment for the same inputs", () => {
     const input = inputFor(setupFor(2, 3));
     const a = schedule(input);
     const b = schedule(structuredClone(input));
     expect(b.placements).toEqual(a.placements);
+    expect(b.placements.map((p) => [p.sessionId, p.roomId])).toEqual(a.placements.map((p) => [p.sessionId, p.roomId]));
     expect(b.unplaced).toEqual(a.unplaced);
     expect(b.swaps).toBe(a.swaps);
   });
@@ -255,6 +256,89 @@ describe("Unplaced reasons", () => {
     for (const u of result.unplaced) {
       expect(byId.get(u.sessionId)!.roomType).toBe("mme-lab");
       expect(u.reason).toMatch(/MME engineering lab/);
+    }
+  });
+});
+
+describe("Hungarian room step", () => {
+  const lecture = (id: string, sectionId: string, students: number): Session => ({
+    id,
+    sectionId,
+    program: "BSME",
+    year: 1,
+    entryId: id,
+    code: id,
+    title: id,
+    department: "MME",
+    owners: ["MME"],
+    kind: "lecture",
+    meeting: 1,
+    meetings: 1,
+    minutes: 90,
+    weeklyHours: 1.5,
+    roundingNote: null,
+    roomType: "lecture",
+    roomTypeNote: "lecture",
+    getsRoom: true,
+    unitId: id,
+    partnerCode: null,
+    coupledNote: null,
+    students,
+    attendees: [sectionId],
+    instructorId: null,
+  });
+
+  it("gives a later section the only room it fits by moving the earlier lecture", () => {
+    const mme: Room = { id: "room:mme", name: "MME", type: "lecture", capacity: 50, building: "MME", blocked: [] };
+    const anx: Room = { id: "room:anx", name: "ANX", type: "lecture", capacity: 40, building: "Annex", blocked: [] };
+    const grid: Grid = { days: [0], start: 7.5 * 60, end: 10.5 * 60, slotMinutes: 90, blocked: [] };
+    const sessions = [lecture("HOME", "S1", 30), lecture("S", "S1", 30), lecture("T", "S2", 42)];
+    const input: ScheduleInput = {
+      sessions,
+      units: [{ unitId: "T", sessionIds: ["T"] }],
+      rooms: [mme, anx],
+      grid,
+      pins: {
+        HOME: { day: 0, start: 7.5 * 60, roomId: mme.id },
+        S: { day: 0, start: 9 * 60, roomId: null },
+      },
+    };
+    const greedy = scheduleWithGreedyRooms(input);
+    const hung = schedule(input);
+    expect(greedy.unplaced.map((u) => u.sessionId)).toEqual(["T"]);
+    expect(hung.unplaced).toEqual([]);
+    const at = Object.fromEntries(hung.placements.map((p) => [p.sessionId, p]));
+    expect(at.HOME).toMatchObject({ roomId: mme.id, pinned: true });
+    expect(at.S!.roomId).toBe(anx.id);
+    expect(at.T!.roomId).toBe(mme.id);
+    expect(at.S!.start).toBe(at.T!.start);
+    expect(validateTimetable(sessions, [mme, anx], grid, hung.placements)).toEqual([]);
+  });
+
+  it("breaks an equal room cost by room id", () => {
+    const low: Room = { id: "room:a", name: "A", type: "lecture", capacity: 40, building: "B", blocked: [] };
+    const high: Room = { id: "room:b", name: "B", type: "lecture", capacity: 40, building: "B", blocked: [] };
+    const sessions = [lecture("S", "S1", 30)];
+    const input: ScheduleInput = {
+      sessions,
+      units: [{ unitId: "S", sessionIds: ["S"] }],
+      rooms: [high, low],
+      grid: { days: [0], start: 7.5 * 60, end: 9 * 60, slotMinutes: 90, blocked: [] },
+      pins: {},
+    };
+    expect(schedule(input).placements[0]!.roomId).toBe("room:a");
+    expect(scheduleWithGreedyRooms(input).placements[0]!.roomId).toBe("room:b");
+  });
+
+  it("leaves no more sessions unplaced than the greedy room picker on the built-in curriculum", () => {
+    for (const term of [1, 2, 3]) {
+      for (const n of [1, 3]) {
+        const input = inputFor(setupFor(term, n));
+        const greedy = scheduleWithGreedyRooms(input).unplaced.length;
+        const hung = expectSound(input).unplaced.length;
+        console.log(`Term ${term}, ${n} section(s): greedy unplaced ${greedy}, hungarian ${hung}`);
+        expect(hung).toBeLessThanOrEqual(greedy);
+      }
     }
   });
 });
