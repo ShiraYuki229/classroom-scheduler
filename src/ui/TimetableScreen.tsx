@@ -3,7 +3,7 @@ import { checkMove, type MoveCheck } from "../domain/moves";
 import { explainScore } from "../domain/priority";
 import { joinFixes } from "../domain/scheduler";
 import type { Session } from "../domain/sessions";
-import { DAY_LONG_NAMES, formatClock, formatDuration, roomTypeLabel, SLOT_MINUTES, type Room } from "../domain/setup";
+import { DAY_LONG_NAMES, formatClock, formatDuration, roomTypeLabel, slotStarts, type Room } from "../domain/setup";
 import type { Placement } from "../domain/validate";
 import { usePins } from "../state/pins";
 import { runScheduler } from "../state/schedulerClient";
@@ -12,7 +12,7 @@ import { sessionLabel } from "./PrioritiesScreen";
 import { gridItems, type View } from "./timetableItems";
 import { WeekGrid, type GhostBox } from "./WeekGrid";
 
-const SLOT_HEIGHT = 11;
+const SLOT_HEIGHT = 66;
 
 interface Drag {
   id: string;
@@ -85,7 +85,8 @@ export function TimetableScreen() {
 
   const evaluateDrop = (id: string, day: number, pointerStart: number) => {
     const s = sessionById.get(id)!;
-    const start = Math.max(grid.start, Math.min(pointerStart - (dragRef.current?.grabMinutes ?? 0), grid.end - s.minutes));
+    const last = slotStarts(grid, s.minutes).at(-1) ?? grid.start;
+    const start = Math.max(grid.start, Math.min(pointerStart - (dragRef.current?.grabMinutes ?? 0), last));
     const key = `${id}|${day}|${start}|${view}|${view === "room" ? currentRoom : currentSection}`;
     if (lastCheck.current?.key === key) return { start, ...lastCheck.current };
     let check: MoveCheck | null = null;
@@ -110,7 +111,7 @@ export function TimetableScreen() {
   const onDragStart = (id: string, e: DragEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const onGrid = e.currentTarget.dataset.testid === "tt-session";
-    const grabMinutes = onGrid ? Math.floor((e.clientY - rect.top) / SLOT_HEIGHT) * SLOT_MINUTES : 0;
+    const grabMinutes = onGrid ? Math.floor((e.clientY - rect.top) / SLOT_HEIGHT) * grid.slotMinutes : 0;
     e.dataTransfer.setData("text/plain", id);
     e.dataTransfer.effectAllowed = "move";
     dragRef.current = { id, grabMinutes };

@@ -1,5 +1,5 @@
 import type { CSSProperties, DragEvent, ReactNode } from "react";
-import { DAY_LONG_NAMES, formatClock, SLOT_MINUTES, type Grid, type TimeBlock } from "../domain/setup";
+import { DAY_LONG_NAMES, formatClock, gridSlots, type Grid, type TimeBlock } from "../domain/setup";
 
 export interface GridItem {
   id: string;
@@ -42,7 +42,7 @@ export function WeekGrid({
   grid,
   items,
   blocked,
-  slotHeight = 11,
+  slotHeight = 66,
   testId,
   onSelect,
   draggable,
@@ -54,17 +54,15 @@ export function WeekGrid({
   draggingId,
 }: WeekGridProps) {
   const days = [...grid.days].sort((a, b) => a - b);
-  const slots = Math.max(1, Math.round((grid.end - grid.start) / SLOT_MINUTES));
+  const slots = Math.max(1, gridSlots(grid));
   const height = slots * slotHeight;
-  const y = (minute: number) => ((minute - grid.start) / SLOT_MINUTES) * slotHeight;
-  const hours: number[] = [];
-  for (let h = Math.ceil(grid.start / 60) * 60; h <= grid.end; h += 60) hours.push(h);
-  const lineOffset = ((60 - (grid.start % 60)) % 60) / SLOT_MINUTES * slotHeight;
+  const y = (minute: number) => ((minute - grid.start) / grid.slotMinutes) * slotHeight;
+  const marks = Array.from({ length: slots + 1 }, (_, k) => grid.start + k * grid.slotMinutes);
 
   const slotFromEvent = (e: DragEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const slot = Math.floor((e.clientY - rect.top) / slotHeight);
-    return grid.start + Math.max(0, Math.min(slots - 1, slot)) * SLOT_MINUTES;
+    return grid.start + Math.max(0, Math.min(slots - 1, slot)) * grid.slotMinutes;
   };
 
   return (
@@ -80,9 +78,9 @@ export function WeekGrid({
         </div>
       ))}
       <div className="tt-times" style={{ height }}>
-        {hours.map((h) => (
-          <span key={h} className="tt-time" style={{ top: y(h) }}>
-            {formatClock(h)}
+        {marks.map((t) => (
+          <span key={t} className="tt-time" style={{ top: y(t) }}>
+            {formatClock(t)}
           </span>
         ))}
       </div>
@@ -91,7 +89,7 @@ export function WeekGrid({
           key={d}
           className="tt-col"
           data-day={d}
-          style={{ height, backgroundPositionY: lineOffset }}
+          style={{ height }}
           onDragOver={onDragOverSlot ? (e) => onDragOverSlot(d, slotFromEvent(e), e) : undefined}
           onDrop={onDropSlot ? (e) => onDropSlot(d, slotFromEvent(e), e) : undefined}
         >
@@ -110,7 +108,7 @@ export function WeekGrid({
               <div
                 key={it.id}
                 className={`tt-session ${it.className}${it.selected ? " selected" : ""}${draggingId === it.id ? " dragging" : ""}`}
-                style={{ top: y(it.start) + 1, height: (it.minutes / SLOT_MINUTES) * slotHeight - 2 }}
+                style={{ top: y(it.start) + 1, height: (it.minutes / grid.slotMinutes) * slotHeight - 2 }}
                 title={it.title}
                 data-session-id={it.id}
                 data-testid="tt-session"
@@ -136,7 +134,7 @@ export function WeekGrid({
             <div
               className={`tt-ghost${ghost.clash ? " clash" : ""}`}
               data-testid="tt-ghost"
-              style={{ top: y(ghost.start) + 1, height: (ghost.minutes / SLOT_MINUTES) * slotHeight - 2 }}
+              style={{ top: y(ghost.start) + 1, height: (ghost.minutes / grid.slotMinutes) * slotHeight - 2 }}
             >
               {ghost.label}
             </div>

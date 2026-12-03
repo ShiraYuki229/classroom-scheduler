@@ -269,7 +269,7 @@ function PrintPage({ page, grid }: { page: PrintPageData; grid: Grid }) {
         <h2>{page.title}</h2>
         <span>{page.subtitle}</span>
       </div>
-      <WeekGrid grid={grid} items={page.items} blocked={page.blocked} slotHeight={9} />
+      <WeekGrid grid={grid} items={page.items} blocked={page.blocked} slotHeight={54} />
       <div className="print-courses">
         {page.courses.map((c) => (
           <span key={c.code}>

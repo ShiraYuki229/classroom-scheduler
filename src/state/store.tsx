@@ -4,7 +4,7 @@ import { BS_PROGRAMS, cleanCurriculum, DEFAULT_DEPARTMENT_ALIASES, type Curricul
 import { DEFAULT_WEIGHTS, prioritize, type PriorityOrder, type Weights } from "../domain/priority";
 import type { Pin, ScheduleInput, ScheduleResult } from "../domain/scheduler";
 import { buildTerm, type TermPlan } from "../domain/sessions";
-import { DEFAULT_SETUP, type Setup } from "../domain/setup";
+import { DEFAULT_GRID, DEFAULT_SETUP, type Setup } from "../domain/setup";
 
 export interface DataSettings {
   csv: { name: string; text: string } | null;
@@ -74,9 +74,8 @@ export function scheduleInputKey(input: ScheduleInput): string {
 
 const STORAGE_KEY = "mme-classroom-scheduler:v1";
 
-function loadState(): AppState {
+export function restoreState(raw: string | null): AppState {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_STATE;
     const saved = JSON.parse(raw) as Partial<AppState>;
     const merged = { ...DEFAULT_STATE } as Record<string, unknown>;
@@ -84,10 +83,16 @@ function loadState(): AppState {
       const value = saved[key];
       if (value !== undefined) merged[key] = { ...DEFAULT_STATE[key], ...value };
     }
-    return merged as unknown as AppState;
+    const state = merged as unknown as AppState;
+    if (state.setup.grid.slotMinutes === undefined) return { ...state, setup: { ...state.setup, grid: DEFAULT_GRID } };
+    return state;
   } catch {
     return DEFAULT_STATE;
   }
+}
+
+function loadState(): AppState {
+  return restoreState(localStorage.getItem(STORAGE_KEY));
 }
 
 interface CurriculumResult {

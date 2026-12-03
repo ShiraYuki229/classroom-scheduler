@@ -647,7 +647,7 @@ details.examples ul {
 }
 
 .tt-grid {
-  --slot-h: 11px;
+  --slot-h: 66px;
   display: grid;
   grid-template-columns: 52px repeat(var(--days), minmax(110px, 1fr));
   position: relative;
@@ -688,7 +688,7 @@ details.examples ul {
   position: relative;
   border-left: 1px solid var(--line);
   background-image: linear-gradient(to bottom, #eef1f6 1px, transparent 1px);
-  background-size: 100% calc(var(--slot-h) * 4);
+  background-size: 100% var(--slot-h);
 }
 
 .tt-blocked {

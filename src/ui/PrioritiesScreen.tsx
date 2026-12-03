@@ -10,7 +10,7 @@ import {
 } from "../domain/priority";
 import type { Pin } from "../domain/scheduler";
 import type { Session } from "../domain/sessions";
-import { DAY_LONG_NAMES, DAY_NAMES, formatClock, formatDuration, roomTypeLabel, SLOT_MINUTES } from "../domain/setup";
+import { DAY_LONG_NAMES, DAY_NAMES, formatClock, formatDuration, roomTypeLabel, slotStarts } from "../domain/setup";
 import type { Placement } from "../domain/validate";
 import { usePins } from "../state/pins";
 import { useStore, type PrioritySettings } from "../state/store";
@@ -151,8 +151,7 @@ function PinEditor({ session: s, placed, onDone }: { session: Session; placed: P
   const days = [...grid.days].sort((a, b) => a - b);
   const [day, setDay] = useState(placed?.day ?? days[0] ?? 0);
   const [start, setStart] = useState(placed?.start ?? grid.start);
-  const starts: number[] = [];
-  for (let t = grid.start; t + s.minutes <= grid.end; t += SLOT_MINUTES) starts.push(t);
+  const starts = slotStarts(grid, s.minutes);
   const atCurrent = placed !== undefined && placed.day === day && placed.start === start;
   return (
     <div className="pin-editor" data-testid="pin-editor">

@@ -5,6 +5,7 @@ import {
   DEFAULT_SETUP,
   formatBlocks,
   formatClock,
+  gridSlots,
   guessLabRoomType,
   parseBlocks,
   ROOM_TYPES,
@@ -116,7 +117,7 @@ function GridCard() {
     <div className="card">
       <div className="card-head">
         <h3>Weekly time grid</h3>
-        <p>15-minute steps. Blocked times apply to every room and section.</p>
+        <p>Blocked times apply to every room and section.</p>
       </div>
       <div className="row" style={{ gap: 12, marginBottom: 10 }}>
         {DAY_NAMES.map((d, i) => (
@@ -155,6 +156,9 @@ function GridCard() {
             ))}
           </select>
         </label>
+        <span className="muted" data-testid="grid-periods">
+          {gridSlots(grid)} {gridSlots(grid) === 1 ? "period" : "periods"} of {grid.slotMinutes} minutes
+        </span>
       </div>
       <label className="row" style={{ alignItems: "flex-start" }}>
         <span style={{ paddingTop: 5 }}>Blocked</span>
