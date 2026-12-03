@@ -1,3 +1,0 @@
-ts	phase	decision	why	evidence	result
-2026-12-03T04:20:00Z	start	Begin phases 8-11 autonomous run	User go; exit predicate all four on main	bc-1a54670b	predicate false
-2026-12-03T04:30:00Z	8	Locked alignment by program+year+code to 2026; active filter via versionFor	Prototype matched 15/14 under defaults	PR #3; curriculum.ts alignToCurrentVersion	PR open, verifying
