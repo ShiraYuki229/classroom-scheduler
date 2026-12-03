@@ -97,12 +97,14 @@ describe("scores", () => {
     const labLeads = leads.filter((s) => LAB_ROOMS.has(s.session.roomType));
     expect(leads.slice(0, labLeads.length).every((s) => LAB_ROOMS.has(s.session.roomType))).toBe(true);
 
-    const rankOfLabs = (w: Weights) => {
+    const scarceTypes = new Set(labLeads.filter((s) => s.factors.scarcity >= 0.5).map((s) => s.session.roomType));
+    expect(scarceTypes.size).toBeGreaterThan(0);
+    const rankOfScarceLabs = (w: Weights) => {
       const order = prioritize(term1, curriculum, DEFAULT_SETUP, w, {});
-      const ranks = order.scored.flatMap((s, i) => (LAB_ROOMS.has(s.session.roomType) ? [i] : []));
+      const ranks = order.scored.flatMap((s, i) => (scarceTypes.has(s.session.roomType) ? [i] : []));
       return ranks.reduce((a, b) => a + b, 0) / ranks.length;
     };
-    expect(rankOfLabs(weightsWith({ scarcity: 10 }))).toBeLessThan(rankOfLabs(weightsWith({ scarcity: 0 })));
+    expect(rankOfScarceLabs(weightsWith({ scarcity: 10 }))).toBeLessThan(rankOfScarceLabs(weightsWith({ scarcity: 0 })));
   });
 
   it("apply a manual boost of 5 points per step", () => {

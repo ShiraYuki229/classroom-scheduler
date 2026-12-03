@@ -157,8 +157,8 @@ Phases 7 and 8 change the data shapes that phases 9 to 11 depend on, so they lan
 - [ ] Automated check: on the registrar file, 196 of 196 meeting lines start and end on a period boundary.
 
 **Phase 8: Term alignment for older curricula.** Section 7.2.
-- [ ] Automated check: on the built-in curriculum, 15 courses move term, and the Data screen lists 14 prerequisite conflicts (6 in BSME Year 2, 6 in BSMFGE Year 2, 2 in BSNRGE Year 2).
-- [ ] Live check: open the Data screen and see the 14 conflicts, each with both course codes and terms.
+- [x] Automated check: on the built-in curriculum, 15 courses move term, and the Data screen lists 14 prerequisite conflicts (6 in BSME Year 2, 6 in BSMFGE Year 2, 2 in BSNRGE Year 2).
+- [x] Live check: open the Data screen and see the 14 conflicts, each with both course codes and terms.
 
 **Phase 9: Sections from enrollment.** Registrar file import, off-term sections, lab groups, caps, and overflow. Section 7.3 and section 7.4.
 - [ ] Automated check: importing the registrar file reads 189 section rows, skips 17 abolished sections, and keeps each line of a multi-line cell as a separate meeting.

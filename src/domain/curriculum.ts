@@ -107,6 +107,35 @@ export interface HealthReport {
   issues: HealthIssue[];
 }
 
+export interface AlignmentMove {
+  entryId: string;
+  program: string;
+  version: number;
+  year: number;
+  code: string;
+  fromTerm: number;
+  toTerm: number;
+  fromLecHours: number;
+  toLecHours: number;
+  fromLabHours: number;
+  toLabHours: number;
+}
+
+export interface PrerequisiteConflict {
+  program: string;
+  version: number;
+  year: number;
+  courseCode: string;
+  courseTerm: number;
+  prerequisiteCode: string;
+  prerequisiteTerm: number;
+}
+
+export interface AlignmentReport {
+  moves: AlignmentMove[];
+  conflicts: PrerequisiteConflict[];
+}
+
 export interface Curriculum {
   entries: CurriculumEntry[];
   codes: Set<string>;
@@ -117,6 +146,7 @@ export interface Curriculum {
   departments: string[];
   rawDepartments: string[];
   report: HealthReport;
+  alignment: AlignmentReport;
 }
 
 export class CsvFormatError extends Error {}
@@ -326,9 +356,11 @@ export function cleanCurriculum(text: string, rules: CleaningRules = DEFAULT_CLE
 
   const departments = [...new Set(entries.flatMap((e) => e.owners))].sort();
   const rawDepartments = [...new Set(rows.map((r) => r.fields["Care Taker"]))].sort();
+  const aligned = alignToCurrentVersion(entries);
 
   return {
-    entries,
+    entries: aligned.entries,
+    alignment: aligned.alignment,
     codes,
     titleByCode,
     dependentsByCode,
@@ -338,6 +370,60 @@ export function cleanCurriculum(text: string, rules: CleaningRules = DEFAULT_CLE
     rawDepartments,
     report: buildReport(rows, entries, rowsByCode, flaggedReferences, rules),
   };
+}
+
+const CURRENT_VERSION = 2026;
+
+function alignToCurrentVersion(entries: CurriculumEntry[]): { entries: CurriculumEntry[]; alignment: AlignmentReport } {
+  const courseKey = (e: CurriculumEntry) => `${e.program}|${e.year}|${e.code}`;
+  const current = new Map(
+    entries.filter((e) => e.version === CURRENT_VERSION && e.term !== null).map((e) => [courseKey(e), e]),
+  );
+  const moves: AlignmentMove[] = [];
+  const aligned = entries.map((e) => {
+    const match = e.version < CURRENT_VERSION ? current.get(courseKey(e)) : undefined;
+    if (!match || match.term === null || e.year === null || e.term === null) return e;
+    if (match.term !== e.term) {
+      moves.push({
+        entryId: e.id,
+        program: e.program,
+        version: e.version,
+        year: e.year,
+        code: e.code,
+        fromTerm: e.term,
+        toTerm: match.term,
+        fromLecHours: e.lecHours,
+        toLecHours: match.lecHours,
+        fromLabHours: e.labHours,
+        toLabHours: match.labHours,
+      });
+    }
+    return { ...e, term: match.term, lecHours: match.lecHours, labHours: match.labHours };
+  });
+
+  const cohortKey = (e: { program: string; version: number; year: number | null }, code: string) =>
+    `${e.program}|${e.version}|${e.year}|${code}`;
+  // The 2026 version's own conflicts come from the file, not from alignment.
+  const older = aligned.filter((e) => e.version < CURRENT_VERSION);
+  const termOf = new Map(older.map((e) => [cohortKey(e, e.code), e.term]));
+  const conflicts: PrerequisiteConflict[] = [];
+  for (const e of older) {
+    if (e.year === null || e.term === null) continue;
+    for (const p of e.prerequisites) {
+      const prerequisiteTerm = termOf.get(cohortKey(e, p));
+      if (typeof prerequisiteTerm !== "number" || prerequisiteTerm < e.term) continue;
+      conflicts.push({
+        program: e.program,
+        version: e.version,
+        year: e.year,
+        courseCode: e.code,
+        courseTerm: e.term,
+        prerequisiteCode: p,
+        prerequisiteTerm,
+      });
+    }
+  }
+  return { entries: aligned, alignment: { moves, conflicts } };
 }
 
 function flagReferences(
@@ -479,7 +565,8 @@ function buildReport(
     title: "The same course code has different hours in different versions",
     count: hoursDiffer.length,
     unit: "codes",
-    handling: "Hours always come from the row's own version and are never merged.",
+    handling:
+      "A 2023 to 2025 course that the 2026 version has in the same program and year level uses the 2026 hours and term. Other rows keep their own version's hours.",
     examples: hoursDiffer,
   });
 

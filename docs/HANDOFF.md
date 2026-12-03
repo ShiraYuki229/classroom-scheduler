@@ -17,7 +17,8 @@ A Vite + React + TypeScript web app that turns the MME curriculum (`src/data/mme
 | Version 1 app (phases 1 to 6) | `main` (commit `21d5603`) | Built, live on Vercel |
 | Plan with version 2 decisions | `plan/v2-decisions` (PR #1 into `main`) | Open, not merged |
 | Phase 7: 90-minute period grid | `feat/period-grid` (PR #2 into `plan/v2-decisions`) | 11 commits, review findings fixed, open, not merged |
-| Phases 8 to 11 | none | Not started |
+| Phase 8: Term alignment | `cursor/phase-8-term-alignment-db4c` | Implemented; land then continue 9–11 |
+| Phases 9 to 11 | none | Not started |
 
 PR #2 is stacked on PR #1. Merge #1 first, then retarget #2 to `main`. Use squash merge for #2: its first two commits change shared types and do not build on their own.
 
@@ -65,7 +66,7 @@ Measured: Terms 1 to 3 at 3 sections per cohort generate in about 100 to 145 ms.
 ## Next work, in order
 
 1. Merge PR #1, then PR #2 (squash). Redeploy to Vercel from the merged code.
-2. Phase 8: term alignment plus the Data screen list of 14 conflicts (6 BSME Year 2, 6 BSMFGE Year 2, 2 BSNRGE Year 2). 15 courses move.
+2. Phase 8 (done on branch): term alignment plus the Data screen list of 14 conflicts (6 BSME Year 2, 6 BSMFGE Year 2, 2 BSNRGE Year 2). 15 courses move under the default version mapping.
 3. Phase 9: registrar file import (`TCSI_20261002123306.xlsx`, a user file in `C:\Users\escal\Downloads\`: 189 rows, 17 abolished, multi-line cells hold one meeting per line), off-term sections, lab groups, caps, overflow.
 4. Phase 10: Hungarian room step.
 5. Phase 11: enrollment priority factor.
