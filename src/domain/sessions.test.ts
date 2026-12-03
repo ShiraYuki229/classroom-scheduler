@@ -20,22 +20,24 @@ describe("Term 1 with default inputs", () => {
   );
 
   it("produces the expected session count for each section", () => {
-    // Hand-derived from the CSV after term alignment: a lecture meets once per 90-minute period; each lab is one block.
+    // Hand-derived from the CSV after term alignment: a lecture meets once per 90-minute period; each lab is one
+    // block per lab group, and a 40-student section has 2 lab groups at the default lab cap of 24.
     expect(countBySection).toEqual({
-      "BSME 1-A": 17,
-      "BSME 2-A": 21,
-      "BSME 3-A": 18,
-      "BSME 4-A": 7,
-      "BSMFGE 1-A": 17,
-      "BSMFGE 2-A": 15,
-      "BSMFGE 3-A": 15,
-      "BSMFGE 4-A": 14,
-      "BSNRGE 1-A": 16,
-      "BSNRGE 2-A": 14,
-      "BSNRGE 3-A": 19,
-      "BSNRGE 4-A": 2,
+      "BSME 1-A": 18,
+      "BSME 2-A": 25,
+      "BSME 3-A": 20,
+      "BSME 4-A": 8,
+      "BSMFGE 1-A": 19,
+      "BSMFGE 2-A": 18,
+      "BSMFGE 3-A": 18,
+      "BSMFGE 4-A": 16,
+      "BSNRGE 1-A": 17,
+      "BSNRGE 2-A": 15,
+      "BSNRGE 3-A": 20,
+      "BSNRGE 4-A": 3,
     });
-    expect(plan.sessions.length).toBe(175);
+    expect(plan.sessions.length).toBe(197);
+    expect(plan.sessions.filter((s) => s.kind === "lab").length).toBe(44);
   });
 
   it("uses the version mapping Year N → 2027 − N", () => {
@@ -84,13 +86,18 @@ describe("Term 1 with default inputs", () => {
 });
 
 describe("setup inputs", () => {
-  it("computes sections from enrollment at 40 per section", () => {
-    const plan = term({
-      sections: { ...DEFAULT_SETUP.sections, BSME: { ...DEFAULT_SETUP.sections.BSME, "1": { count: 1, enrollment: 95 } } },
-    });
-    const bsme1 = plan.sections.filter((s) => s.program === "BSME" && s.year === 1);
+  it("computes sections from enrollment at the lecture cap plus overflow", () => {
+    const withEnrollment = (enrollment: number, overflow = DEFAULT_SETUP.overflow) =>
+      term({
+        overflow,
+        sections: { ...DEFAULT_SETUP.sections, BSME: { ...DEFAULT_SETUP.sections.BSME, "1": { count: 1, enrollment } } },
+      }).sections.filter((s) => s.program === "BSME" && s.year === 1);
+    const bsme1 = withEnrollment(95);
     expect(bsme1.map((s) => s.id)).toEqual(["BSME 1-A", "BSME 1-B", "BSME 1-C"]);
-    expect(bsme1.every((s) => s.students === 32)).toBe(true);
+    expect(bsme1.every((s) => s.students === 32 && s.kind === "block")).toBe(true);
+    expect(withEnrollment(66).map((s) => s.students)).toEqual([33, 33]);
+    expect(withEnrollment(67).map((s) => s.students)).toEqual([23, 23, 23]);
+    expect(withEnrollment(67, 0.2).map((s) => s.students)).toEqual([34, 34]);
   });
 
   it.each([
@@ -107,13 +114,41 @@ describe("setup inputs", () => {
     expect(periodsFor(hours, 90)).toBe(periods);
   });
 
-  it("makes a 9-hour lab one 6-period block", () => {
+  it("makes a 9-hour lab one 6-period block for each lab group", () => {
     const lab = curriculum.entries.find((e) => e.code === "ME123L-5" && e.version === 2026)!;
     expect(lab.labHours).toBe(9);
     const plan = buildTerm({ curriculum, setup: { ...DEFAULT_SETUP, term: 2 }, includedPrograms: ["BSME"], electiveChoices: {} });
     const sessions = plan.sessions.filter((s) => s.entryId === lab.id && s.kind === "lab");
-    expect(sessions.length).toBeGreaterThan(0);
-    for (const s of sessions) expect([s.id.split("|")[2], s.minutes, s.roundingNote]).toEqual(["lab1", 540, null]);
+    expect(sessions.map((s) => [s.id.split("|")[2], s.minutes, s.roundingNote])).toEqual([
+      ["lab1", 540, null],
+      ["lab2", 540, null],
+    ]);
+  });
+
+  it("splits a 40-student section's lab into 2 lab groups at a lab cap of 24, and keeps lectures whole", () => {
+    const sessions = term().sessions.filter((s) => s.sectionId === "BSME 2-A" && s.unitId.includes("+"));
+    const lab = sessions.filter((s) => s.code === "PHY104L");
+    expect(lab.map((s) => [s.id.split("|")[2], s.meeting, s.meetings, s.students, s.attendees])).toEqual([
+      ["lab1", 1, 2, 20, ["BSME 2-A group 1"]],
+      ["lab2", 2, 2, 20, ["BSME 2-A group 2"]],
+    ]);
+    const lectures = sessions.filter((s) => s.code === "PHY104");
+    expect(lectures.length).toBe(2);
+    for (const s of lectures) expect([s.students, s.attendees]).toEqual([40, ["BSME 2-A group 1", "BSME 2-A group 2"]]);
+    expect(new Set([...lab, ...lectures].map((s) => s.unitId)).size).toBe(1);
+  });
+
+  it("sizes lab groups as evenly as it can, and keeps one group at or under the lab cap", () => {
+    const sizes = (sectionSize: number, labCap = 24) =>
+      term({ sectionSize, labCap })
+        .sessions.filter((s) => s.sectionId === "BSME 2-A" && s.code === "PHY104L")
+        .map((s) => s.students);
+    expect(sizes(41)).toEqual([21, 20]);
+    expect(sizes(49)).toEqual([17, 16, 16]);
+    expect(sizes(24)).toEqual([24]);
+    expect(sizes(40, 40)).toEqual([40]);
+    const whole = term({ sectionSize: 24 }).sessions.find((s) => s.sectionId === "BSME 2-A")!;
+    expect(whole.attendees).toEqual(["BSME 2-A"]);
   });
 
   it("guesses lab room types from department and title", () => {

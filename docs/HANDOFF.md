@@ -18,7 +18,8 @@ A Vite + React + TypeScript web app that turns the MME curriculum (`src/data/mme
 | Plan with version 2 decisions | `plan/v2-decisions` (PR #1 into `main`) | Open, not merged |
 | Phase 7: 90-minute period grid | `feat/period-grid` (PR #2 into `plan/v2-decisions`) | 11 commits, review findings fixed, open, not merged |
 | Phase 8: Term alignment | `cursor/phase-8-term-alignment-db4c` | Implemented; land then continue 9–11 |
-| Phases 9 to 11 | none | Not started |
+| Phase 9: Registrar sections | `cursor/phase-9-registrar-sections-db4c` | Implemented, not merged |
+| Phases 10 to 11 | none | Not started |
 
 PR #2 is stacked on PR #1. Merge #1 first, then retarget #2 to `main`. Use squash merge for #2: its first two commits change shared types and do not build on their own.
 
@@ -53,6 +54,14 @@ Full text is in plan section 7. Summary:
 
 Measured: Terms 1 to 3 at 3 sections per cohort generate in about 100 to 145 ms.
 
+## What phase 9 changed (in code)
+
+- `src/domain/registrar.ts` reads a TCSI `.xlsx` through the ZIP reader. There is no new dependency.
+- Setup stores a lecture cap of 30, a lab cap of 24, and an overflow of 0.1. Each one is editable on the Setup screen. With enrollment entered, a cohort opens enough block sections to stay at or under the lecture cap plus the overflow. Each section's labs split into groups of at most the lab cap.
+- An active undergraduate section whose code starts with E is added when an included program lists that course, including when that course's own term is different. On the July file, 51 of 59 off-term sections join Term 1. The other 8 use course codes the included programs do not list. The id is the course code, a space, and the section code. The size is the enrollment, or the max slots when enrollment is 0. ME maps to BSME, MFGE to BSMFGE, and NRGE to BSNRGE. GE is undergraduate, and its program comes from the curriculum row.
+- Data settings store the file as base64 (`{ name, base64 }`). The Data screen loads it, shows the counts, and keeps it across a reload.
+- The scheduler's gap penalty is 10 per hour. At 5, two lab groups in BSME 2-A left a 4.5 hour gap on Monday.
+
 ## Known gaps and facts to keep
 
 - Export lists a back-to-back block as separate one-period rows. A later change should merge them.
@@ -61,13 +70,13 @@ Measured: Terms 1 to 3 at 3 sections per cohort generate in about 100 to 145 ms.
 - A saved grid with `slotMinutes` but no `days` crashes term building. No version writes that shape. Not fixed.
 - The Vercel site runs phase 7 from `feat/period-grid` at `1ab835b`. Later merges do not redeploy it (no Git link); redeploy by CLI.
 - `.gitignore` has an uncommitted local change from the Vercel deploy. Do not commit it.
-- Plan check "196 of 196 registrar meeting lines on period boundaries" moved to phase 9 because it needs the registrar import.
+- The phase 7 check "196 of 196 registrar meeting lines on period boundaries" now lives under phase 9. On the July fixture it is 176 of 176.
 
 ## Next work, in order
 
 1. Merge PR #1, then PR #2 (squash). Redeploy to Vercel from the merged code.
 2. Phase 8 (done on branch): term alignment plus the Data screen list of 14 conflicts (6 BSME Year 2, 6 BSMFGE Year 2, 2 BSNRGE Year 2). 15 courses move under the default version mapping.
-3. Phase 9: registrar file import (`TCSI_20261002123306.xlsx`, a user file in `C:\Users\escal\Downloads\`: 189 rows, 17 abolished, multi-line cells hold one meeting per line), off-term sections, lab groups, caps, overflow.
+3. Phase 9 is implemented on `cursor/phase-9-registrar-sections-db4c`. The October export `TCSI_20261002123306.xlsx` was not available. Tests use `src/data/tcsi-sample.xlsx` (July `TCSI_20260730083036`, as of 2026-07-30): 161 rows, 4 abolished, 176 of 176 meetings on the period grid, 117 active undergraduate sections, 59 with an E section code, 0 over the cap at 10% overflow. Plan section 7 still quotes the October counts.
 4. Phase 10: Hungarian room step.
 5. Phase 11: enrollment priority factor.
 6. Later: faculty, online and field meetings (29 online and 25 field lines in the registrar file).
@@ -112,5 +121,5 @@ Deploy to Vercel (CLI, logged in as `escalonagawayne-7223`; the project is not l
 ## Source files outside the repo
 
 - `C:\Users\escal\Grok Folder\School of MME Projects\projects\Mechanical-Engineering-Exit-Exam\Exit Exam Schedule Template - Quarter.xlsx`: the period template (nine 90-minute rows, Monday to Saturday, merged cells).
-- `C:\Users\escal\Downloads\TCSI_20261002123306.xlsx`: registrar export for 2026 Term 1.
+- `src/data/tcsi-sample.xlsx`: July registrar export `TCSI_20260730083036` (2026 Term 1, as of 2026-07-30). This is the phase 9 fixture. The October export `C:\Users\escal\Downloads\TCSI_20261002123306.xlsx` was not in the cloud, so it is not in the repo.
 - No openpyxl is installed. Read xlsx with the file reader or parse `xl/worksheets/*.xml` with `zipfile`.

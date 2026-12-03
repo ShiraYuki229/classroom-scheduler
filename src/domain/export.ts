@@ -55,7 +55,7 @@ export const UNPLACED_CSV_HEADER = [
 ] as const;
 
 export function sessionKindLabel(s: Session): string {
-  if (s.kind === "lab") return "Lab";
+  if (s.kind === "lab") return s.meetings > 1 ? `Lab group ${s.meeting} of ${s.meetings}` : "Lab";
   return s.meetings > 1 ? `Lecture ${s.meeting} of ${s.meetings}` : "Lecture";
 }
 

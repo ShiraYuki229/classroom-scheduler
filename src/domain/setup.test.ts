@@ -1,5 +1,58 @@
 import { describe, expect, it } from "vitest";
-import { dayEndChoices, dayStartChoices, DEFAULT_GRID, normalizeGrid, parseBlocks, periodBlocks, periodMarks, snapDayEnd } from "./setup";
+import {
+  dayEndChoices,
+  dayStartChoices,
+  DEFAULT_GRID,
+  DEFAULT_SETUP,
+  labGroups,
+  normalizeGrid,
+  overSoftCap,
+  parseBlocks,
+  parseClock,
+  periodBlocks,
+  periodMarks,
+  sectionsNeeded,
+  snapDayEnd,
+} from "./setup";
+
+describe("caps and overflow", () => {
+  it("defaults to a lecture cap of 30, a lab cap of 24, and 10% overflow", () => {
+    expect([DEFAULT_SETUP.lectureCap, DEFAULT_SETUP.labCap, DEFAULT_SETUP.overflow]).toEqual([30, 24, 0.1]);
+  });
+
+  it("splits a section into lab groups of at most the lab cap", () => {
+    expect(labGroups(40, 24)).toBe(2);
+    expect(labGroups(24, 24)).toBe(1);
+    expect(labGroups(25, 24)).toBe(2);
+    expect(labGroups(49, 24)).toBe(3);
+    expect(labGroups(1, 24)).toBe(1);
+    expect(labGroups(0, 24)).toBe(1);
+  });
+
+  it("opens a section for every cap plus overflow of enrollment, rounded up", () => {
+    expect(sectionsNeeded(40, 30, 0.1)).toBe(2);
+    expect(sectionsNeeded(33, 30, 0.1)).toBe(1);
+    expect(sectionsNeeded(34, 30, 0.1)).toBe(2);
+    expect(sectionsNeeded(95, 30, 0.1)).toBe(3);
+    expect(sectionsNeeded(36, 30, 0.2)).toBe(1);
+    expect(sectionsNeeded(31, 30, 0)).toBe(2);
+    expect(sectionsNeeded(0, 30, 0.1)).toBe(0);
+  });
+
+  it("counts a section as over its soft cap only past the overflow allowance", () => {
+    expect(overSoftCap(33, 30, 0.1)).toBe(false);
+    expect(overSoftCap(34, 30, 0.1)).toBe(true);
+    expect(overSoftCap(40, 30, 0.2)).toBe(true);
+    expect(overSoftCap(36, 30, 0.2)).toBe(false);
+    expect(overSoftCap(31, 30, 0)).toBe(true);
+    expect(overSoftCap(5, 0, 0.1)).toBe(false);
+  });
+
+  it("reads 24-hour and AM/PM clock times", () => {
+    expect(["07:30 AM", "12:00 PM", "12:30 AM", "09:00 PM", "13:30", "9"].map(parseClock)).toEqual([450, 720, 30, 1260, 810, 540]);
+    expect(["13:00 PM", "7:75", "noon", ""].map(parseClock)).toEqual([null, null, null, null]);
+  });
+});
 
 describe("drawing the period grid", () => {
   it("shades every whole period a blocked time touches", () => {

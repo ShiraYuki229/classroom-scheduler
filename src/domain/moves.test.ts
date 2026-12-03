@@ -145,7 +145,7 @@ describe("two meetings of one lecture on the same day", () => {
   });
 
   it("refuses back-to-back meetings in different rooms, and picks the other meeting's room when none is fixed", () => {
-    const moved = at(lec(1), 5, 18 * 60, "room:anx-105");
+    const moved = at(lec(1), 5, 18 * 60, "room:anx-105").filter((p) => p.sessionId !== lec(3));
     const split = checkMove(input.sessions, input.rooms, input.grid, moved, lec(2), { day: 5, start: 19.5 * 60, roomId: "room:mme-301" });
     expect(split.ok).toBe(false);
     expect(split.problems).toEqual([`ME130-3 already meets on Saturday at 18:00; ${rule}.`]);
