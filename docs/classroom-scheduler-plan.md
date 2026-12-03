@@ -65,7 +65,7 @@ Everything else is ordered by a **priority score from 0 to 100**. The score is a
 | Graduating year | Year level, with Year 4 highest | Graduating students must not lose a required course. | 5 |
 | Bottleneck course | How many later courses depend on this one | Delaying Calculus 1 delays about 300 downstream courses. | 4 |
 | Many sections | How many sections need the same course | Offering a widely taken course at spread-out times helps irregular students. | 3 |
-| Enrollment (version 2) | The section's student count compared with the largest section | A full section has fewer rooms that seat it. | to be set |
+| Enrollment (version 2) | The section's student count compared with the largest section | A full section has fewer rooms that seat it. | 4 |
 | Manual boost | Your per-course adjustment, from −5 to +5 | Local knowledge the data lacks, such as a visiting lecturer's availability. | on |
 
 The Priorities screen lists every session in its scheduled order. Each session has a bar showing how much each factor contributed, such as "PHY104L, BSME 1-A: 87 = room scarcity 40 + coupled 25 + long block 22." Moving a slider reorders the list immediately, before anything is scheduled.
@@ -171,8 +171,8 @@ Phases 7 and 8 change the data shapes that phases 9 to 11 depend on, so they lan
 - [x] Automated check: the same inputs always give the same room assignment.
 
 **Phase 11: Enrollment as a priority factor.** Section 7.4.
-- [ ] Automated check: with every other weight at 0, sessions order by enrollment, largest first.
-- [ ] Live check: raise the enrollment slider, and full sections move up the Priorities list.
+- [x] Automated check: with every other weight at 0, sessions order by enrollment, largest first.
+- [x] Live check: raise the enrollment slider, and full sections move up the Priorities list.
 
 **Later: faculty.** Add instructors, their teaching loads, and their availability, which switches on the instructor rule. Faculty assignment is a candidate second use of the Hungarian algorithm.
 

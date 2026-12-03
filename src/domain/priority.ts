@@ -13,6 +13,7 @@ export const FACTORS = [
   { id: "longBlock", label: "Long block", help: "Session length compared with the longest session", defaultWeight: 6 },
   { id: "graduating", label: "Graduating year", help: "Year level, with Year 4 highest", defaultWeight: 5 },
   { id: "bottleneck", label: "Bottleneck course", help: "How many later courses depend on this one", defaultWeight: 4 },
+  { id: "enrollment", label: "Enrollment", help: "Section size compared with the largest section this term", defaultWeight: 4 },
   { id: "manySections", label: "Many sections", help: "How many sections need the same course this term", defaultWeight: 3 },
 ] as const;
 
@@ -113,7 +114,9 @@ export function prioritize(
     sectionsByCode.set(s.code, set);
   }
   const mostSections = Math.max(1, ...[...sectionsByCode.values()].map((s) => s.size));
-  const weightSum = FACTORS.reduce((sum, f) => sum + Math.max(0, weights.factors[f.id]), 0);
+  const largestSection = Math.max(1, ...term.sessions.map((s) => s.students));
+  const factorWeight = (id: FactorId) => Math.max(0, weights.factors[id] ?? DEFAULT_WEIGHTS.factors[id]);
+  const weightSum = FACTORS.reduce((sum, f) => sum + factorWeight(f.id), 0);
 
   const scored: ScoredSession[] = term.sessions.map((session) => {
     const p = pressureByType.get(session.roomType)!;
@@ -125,6 +128,7 @@ export function prioritize(
       longBlock: session.minutes / longest,
       graduating: Math.min(1, session.year / 4),
       bottleneck: curriculum.maxDependents > 0 ? dependents / curriculum.maxDependents : 0,
+      enrollment: session.students / largestSection,
       manySections: sectionCount / mostSections,
     };
     const notes: Record<FactorId, string> = {
@@ -136,10 +140,11 @@ export function prioritize(
       longBlock: `${formatDuration(session.minutes)} of the longest ${formatDuration(longest)}`,
       graduating: `Year ${session.year} of 4`,
       bottleneck: `unlocks ${dependents} later course${dependents === 1 ? "" : "s"} (most: ${curriculum.maxDependents})`,
+      enrollment: `${session.students} student${session.students === 1 ? "" : "s"} (largest section: ${largestSection})`,
       manySections: `${sectionCount} section${sectionCount === 1 ? "" : "s"} take ${session.code} this term (most: ${mostSections})`,
     };
     const points = Object.fromEntries(
-      FACTORS.map((f) => [f.id, weightSum > 0 ? (100 * Math.max(0, weights.factors[f.id]) * factors[f.id]) / weightSum : 0]),
+      FACTORS.map((f) => [f.id, weightSum > 0 ? (100 * factorWeight(f.id) * factors[f.id]) / weightSum : 0]),
     ) as Record<FactorId, number>;
     const boost = Math.max(-MAX_BOOST, Math.min(MAX_BOOST, boosts[session.code] ?? 0));
     const boostPoints = weights.boostEnabled ? boost * BOOST_POINTS_PER_STEP : 0;

@@ -92,7 +92,13 @@ describe("scores", () => {
   });
 
   it("move lab sessions to the top when room scarcity is raised, and drop them at 0", () => {
-    const onlyScarcity = prioritize(term1, curriculum, DEFAULT_SETUP, weightsWith({ scarcity: 10, coupled: 0, longBlock: 0, graduating: 0, bottleneck: 0, manySections: 0 }), {});
+    const onlyScarcity = prioritize(
+      term1,
+      curriculum,
+      DEFAULT_SETUP,
+      weightsWith({ scarcity: 10, coupled: 0, longBlock: 0, graduating: 0, bottleneck: 0, enrollment: 0, manySections: 0 }),
+      {},
+    );
     const leads = onlyScarcity.scored.filter((s) => s.unitLead);
     const labLeads = leads.filter((s) => LAB_ROOMS.has(s.session.roomType));
     expect(leads.slice(0, labLeads.length).every((s) => LAB_ROOMS.has(s.session.roomType))).toBe(true);
@@ -132,5 +138,37 @@ describe("scores", () => {
     const a = prioritize(term1, curriculum, DEFAULT_SETUP, DEFAULT_WEIGHTS, { MATH165: 1 }).scored.map((s) => s.session.id);
     const b = prioritize(planFor(DEFAULT_SETUP), curriculum, DEFAULT_SETUP, DEFAULT_WEIGHTS, { MATH165: 1 }).scored.map((s) => s.session.id);
     expect(a).toEqual(b);
+  });
+
+  it("orders by enrollment largest first when every other weight is 0", () => {
+    const emptyYears = Object.fromEntries([1, 2, 3, 4].map((y) => [String(y), { count: 0, enrollment: null }]));
+    const uneven: Setup = {
+      ...DEFAULT_SETUP,
+      sections: {
+        ...DEFAULT_SETUP.sections,
+        BSME: {
+          "1": { count: 1, enrollment: null },
+          "2": { count: 1, enrollment: 15 },
+          "3": { count: 0, enrollment: null },
+          "4": { count: 0, enrollment: null },
+        },
+        BSMFGE: emptyYears,
+        BSNRGE: emptyYears,
+      },
+    };
+    const term = planFor(uneven);
+    const sizes = [...new Set(term.sessions.map((s) => s.students))];
+    expect(sizes).toEqual(expect.arrayContaining([40, 15]));
+    const onlyEnrollment = Object.fromEntries(FACTORS.map((f) => [f.id, f.id === "enrollment" ? 10 : 0])) as Record<
+      FactorId,
+      number
+    >;
+    const order = prioritize(term, curriculum, uneven, { factors: onlyEnrollment, boostEnabled: false }, {});
+    const leads = order.scored.filter((s) => s.unitLead);
+    for (let i = 1; i < leads.length; i++) {
+      expect(leads[i - 1]!.session.students).toBeGreaterThanOrEqual(leads[i]!.session.students);
+    }
+    expect(leads[0]!.session.students).toBe(40);
+    expect(leads[0]!.factors.enrollment).toBe(1);
   });
 });

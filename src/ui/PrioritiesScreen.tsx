@@ -302,6 +302,7 @@ function PriorityRow({
       data-testid="prio-row"
       data-session-id={s.session.id}
       data-room-type={s.session.roomType}
+      data-students={s.session.students}
       data-kind={s.session.kind}
     >
       <div className="prio-rank">{rank}</div>
