@@ -6,7 +6,7 @@ import { DEFAULT_WEIGHTS, FACTORS, prioritize, type Weights } from "./priority";
 import { mulberry32 } from "./random";
 import { schedule, type Pin, type ScheduleInput } from "./scheduler";
 import { buildTerm } from "./sessions";
-import { DEFAULT_SETUP, formatClock, YEAR_LEVELS, type Setup } from "./setup";
+import { DEFAULT_SETUP, formatClock, slotStarts, YEAR_LEVELS, type Setup } from "./setup";
 import { validateTimetable, type Placement } from "./validate";
 
 const curriculum = cleanCurriculum(curriculumCsv);
@@ -66,7 +66,8 @@ describe("regenerating around pins", () => {
     const id = first.placements.find((p) => p.sessionId.startsWith("BSME 1-A|") && p.sessionId.endsWith("lec1"))!.sessionId;
     let target: Placement | null = null;
     for (const day of setup.grid.days) {
-      for (let start = setup.grid.start; start < setup.grid.end && !target; start += 15) {
+      for (const start of slotStarts(setup.grid)) {
+        if (target) break;
         const check = checkMove(input.sessions, input.rooms, input.grid, first.placements, id, { day, start });
         const old = first.placements.find((p) => p.sessionId === id)!;
         if (check.ok && (day !== old.day || start !== old.start)) target = check.placement;
@@ -81,11 +82,11 @@ describe("regenerating around pins", () => {
     const setup = setupFor(2, 1);
     const input = inputFor(setup);
     const [a, b] = input.sessions.filter((s) => s.sectionId === "BSME 1-A" && s.kind === "lecture");
-    const pins = { [a!.id]: { day: 0, start: 7 * 60, roomId: null }, [b!.id]: { day: 0, start: 7 * 60, roomId: null } };
+    const pins = { [a!.id]: { day: 0, start: 450, roomId: null }, [b!.id]: { day: 0, start: 450, roomId: null } };
     const result = schedule({ ...input, pins });
-    expect(result.placements.find((p) => p.sessionId === a!.id)).toMatchObject({ day: 0, start: 420, pinned: true });
+    expect(result.placements.find((p) => p.sessionId === a!.id)).toMatchObject({ day: 0, start: 450, pinned: true });
     const u = result.unplaced.find((x) => x.sessionId === b!.id)!;
-    expect(u.reason).toBe(`Pinned to Mon 7:00–${formatClock(420 + b!.minutes)}, but BSME 1-A already has ${a!.code} then.`);
+    expect(u.reason).toBe(`Pinned to Mon 7:30–${formatClock(450 + b!.minutes)}, but BSME 1-A already has ${a!.code} then.`);
     expect(u.fixes).toEqual(["Unpin it", "Drag it to a free time"]);
   });
 });
