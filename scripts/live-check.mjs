@@ -83,7 +83,7 @@ const phases = {
   async phase2(browser) {
     const { context, page, errors } = await freshPage(browser);
     await page.getByRole("tab", { name: /Setup/ }).click();
-    const expectedCounts = { "BSME 1-A": 17, "BSME 2-A": 14, "BSMFGE 4-A": 14, "BSNRGE 4-A": 2 };
+    const expectedCounts = { "BSME 1-A": 17, "BSME 2-A": 21, "BSMFGE 4-A": 14, "BSNRGE 4-A": 2 };
     for (const [id, n] of Object.entries(expectedCounts)) {
       const text = await page.getByTestId(`section-count-${id}`).textContent();
       check(`phase2: ${id} shows ${n} sessions in Term 1`, text === `${id}: ${n} sessions`, text ?? "");
@@ -250,7 +250,7 @@ const phases = {
     const sessionsOnGrid = () => page.locator('[data-testid="tt-grid"] [data-testid="tt-session"]').count();
 
     const first = await generate();
-    check("phase4: Term 2 generates with every session placed", first.placed === 166 && first.unplaced === 0, `${first.placed} placed, ${first.unplaced} unplaced`);
+    check("phase4: Term 2 generates with every session placed", first.placed === 160 && first.unplaced === 0, `${first.placed} placed, ${first.unplaced} unplaced`);
     check("phase4: the scheduler runs in a background worker", workers.some((u) => u.includes("scheduler.worker")), workers.join(", "));
     check("phase4: generation is under 2 seconds", first.ms < 2000, `${first.ms} ms`);
 
@@ -450,7 +450,7 @@ const phases = {
       `${JSON.stringify(lectureAfter)} / ${JSON.stringify(otherAfter)}`,
     );
     const placedAfter = await page.getByTestId("tt-placed").textContent();
-    check("phase5: everything else is still placed", placedAfter === "166", `${placedAfter} placed`);
+    check("phase5: everything else is still placed", placedAfter === "160", `${placedAfter} placed`);
 
     await page.waitForTimeout(300);
     await page.reload();
@@ -593,6 +593,39 @@ const phases = {
     await shot(page, "phase6-export-screen");
     writeFileSync(path.join(out, "README.txt"), "Files downloaded through the Export screen during the phase 6 live check.\n");
     check("phase6: no console errors", errors.length === 0, errors.join(" | "));
+    await context.close();
+  },
+
+  async phase8(browser) {
+    const { context, page, errors } = await freshPage(browser);
+    await page.getByRole("tab", { name: /Data/ }).click();
+    const card = page.getByTestId("alignment-conflicts");
+    await card.waitFor();
+    const rows = await card
+      .getByTestId("alignment-conflict")
+      .evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent.trim())));
+    check("phase8: the Data screen lists 14 prerequisite conflicts", rows.length === 14, `${rows.length} rows`);
+    const byCohort = {};
+    for (const [program, year] of rows) {
+      const key = `${program.split(" ")[0]} ${year}`;
+      byCohort[key] = (byCohort[key] ?? 0) + 1;
+    }
+    const cohorts = Object.entries(byCohort).sort().map(([k, n]) => `${k}: ${n}`).join(", ");
+    check("phase8: 6 in BSME Year 2, 6 in BSMFGE Year 2, 2 in BSNRGE Year 2", cohorts === "BSME Year 2: 6, BSMFGE Year 2: 6, BSNRGE Year 2: 2", cohorts);
+    check(
+      "phase8: each conflict shows both course codes and terms",
+      rows.every(([, , course, prerequisite]) => /^\S+ Term \d$/.test(course) && /^\S+ Term \d$/.test(prerequisite)),
+      rows.map((r) => `${r[2]} needs ${r[3]}`).join("; "),
+    );
+    check(
+      "phase8: BSME Year 2 PHY105 Term 1 needs PHY104 Term 1",
+      rows.some(([program, year, course, prerequisite]) => program.startsWith("BSME ") && year === "Year 2" && course === "PHY105 Term 1" && prerequisite === "PHY104 Term 1"),
+    );
+    const intro = await card.locator(".card-head p").textContent();
+    check("phase8: the card says 15 courses moved term", /\b15 courses moved term\b/.test(intro ?? ""), intro ?? "");
+    await card.scrollIntoViewIfNeeded();
+    await card.screenshot({ path: path.join(SHOTS, "phase8-alignment-conflicts.png") });
+    check("phase8: no console errors", errors.length === 0, errors.join(" | "));
     await context.close();
   },
 };
