@@ -14,17 +14,10 @@ A Vite + React + TypeScript web app that turns the MME curriculum (`src/data/mme
 
 | Item | Branch | Status |
 | --- | --- | --- |
-| Version 1 app (phases 1 to 6) | `main` (commit `21d5603`) | Built, live on Vercel |
-| Plan with version 2 decisions | `plan/v2-decisions` (PR #1 into `main`) | Open, not merged |
-| Phase 7: 90-minute period grid | `feat/period-grid` (PR #2 into `plan/v2-decisions`) | 11 commits, review findings fixed, open, not merged |
-| Phase 8: Term alignment | `cursor/phase-8-term-alignment-db4c` | Implemented; land then continue 9–11 |
-| Phase 9: Registrar sections | `cursor/phase-9-registrar-sections-db4c` | Implemented, not merged |
-| Phase 10: Hungarian rooms | `cursor/phase-10-hungarian-rooms-db4c` | Implemented, not merged |
-| Phase 11 | none | Not started |
+| Version 1 + phases 7–10 | `main` | Merged through Hungarian rooms (`3ae6de4`) |
+| Phase 11: Enrollment priority | `cursor/phase-11-enrollment-priority-db4c` | In progress |
 
-PR #2 is stacked on PR #1. Merge #1 first, then retarget #2 to `main`. Use squash merge for #2: its first two commits change shared types and do not build on their own.
-
-Checks on the head of `feat/period-grid`: `npx vitest run` gives 112 passing in 8 files. `npm run build` passes. Live check phases 1 to 5 pass (`scripts/live-check.mjs`, phase 6 needs LibreOffice, which is not installed, so it was never run).
+Phases 8–10 landed as PRs #3–#5. Phase 11 adds the Enrollment priority factor (default weight 4).
 
 ## Decisions (from the requirements interview)
 

@@ -202,7 +202,14 @@ const phases = {
     );
     check("phase3: raising it back restores the order", JSON.stringify(back.map((r) => r.id)) === JSON.stringify(at10.map((r) => r.id)));
 
-    for (const [label, id] of [["Coupled courses", "coupled"], ["Long block", "longBlock"], ["Graduating year", "graduating"], ["Bottleneck course", "bottleneck"], ["Many sections", "manySections"]]) {
+    for (const [label, id] of [
+      ["Coupled courses", "coupled"],
+      ["Long block", "longBlock"],
+      ["Graduating year", "graduating"],
+      ["Bottleneck course", "bottleneck"],
+      ["Enrollment", "enrollment"],
+      ["Many sections", "manySections"],
+    ]) {
       await setWeight(label, id, 0);
     }
     const alone = (await readOrder()).filter((r) => r.lead);
@@ -686,6 +693,57 @@ const phases = {
     await page.evaluate(() => window.scrollTo(0, 0));
     await shot(page, "phase9-bsme2a-lab-groups");
     check("phase9: no console errors", errors.length === 0, errors.join(" | "));
+    await context.close();
+  },
+
+  async phase11(browser) {
+    const { context, page, errors } = await freshPage(browser);
+    await page.getByRole("tab", { name: /Setup/ }).click();
+    await page.getByLabel("BSME year 2 enrollment").fill("15");
+    await page.getByRole("tab", { name: /Priorities/ }).click();
+    const setWeight = async (label, id, value) => {
+      await page.getByLabel(`${label} weight`).fill(String(value));
+      await page.getByTestId(`weight-${id}`).filter({ hasText: new RegExp(`^${value}$`) }).waitFor();
+    };
+    for (const [label, id] of [
+      ["Room scarcity", "scarcity"],
+      ["Coupled courses", "coupled"],
+      ["Long block", "longBlock"],
+      ["Graduating year", "graduating"],
+      ["Bottleneck course", "bottleneck"],
+      ["Many sections", "manySections"],
+    ]) {
+      await setWeight(label, id, 0);
+    }
+    await setWeight("Enrollment", "enrollment", 10);
+    await page.getByTestId("prio-row").first().waitFor();
+    const leads = await page.getByTestId("prio-row").evaluateAll((rows) =>
+      rows
+        .filter((r) => !r.classList.contains("rides-along"))
+        .map((r) => ({
+          id: r.dataset.sessionId,
+          students: Number(r.dataset.students),
+          score: Number(r.querySelector('[data-testid="prio-score"]')?.textContent ?? 0),
+        })),
+    );
+    const sizes = [...new Set(leads.map((r) => r.students))];
+    check("phase11: Setup enrollment creates more than one section size", sizes.length > 1, sizes.join(", "));
+    let sorted = true;
+    for (let i = 1; i < leads.length; i++) {
+      if (leads[i - 1].students < leads[i].students) sorted = false;
+    }
+    check(
+      "phase11: raise the Enrollment slider and full sections move up the Priorities list",
+      sorted && leads[0].students === Math.max(...leads.map((r) => r.students)),
+      leads.slice(0, 6).map((r) => `${r.students}`).join(", "),
+    );
+    await setWeight("Enrollment", "enrollment", 0);
+    const zeroed = await page.getByTestId("prio-row").evaluateAll((rows) =>
+      rows.map((r) => Number(r.querySelector('[data-testid="prio-score"]')?.textContent ?? -1)),
+    );
+    check("phase11: with every weight at 0, scores drop to 0", zeroed.every((s) => s === 0));
+    await shot(page, "phase11-enrollment");
+    check("phase11: no console errors", errors.length === 0, errors.join(" | "));
     await context.close();
   },
 };
