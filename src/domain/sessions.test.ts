@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import curriculumCsv from "../data/mme-curriculum.csv?raw";
-import { BS_PROGRAMS, cleanCurriculum } from "./curriculum";
-import { buildTerm, periodsFor } from "./sessions";
+import { BS_PROGRAMS, cleanCurriculum, periodsFor } from "./curriculum";
+import { buildTerm } from "./sessions";
 import { DEFAULT_SETUP, guessLabRoomType, parseBlocks, roomsFromCsv, roomsToCsv, SAMPLE_ROOMS, type Setup } from "./setup";
 
 const curriculum = cleanCurriculum(curriculumCsv);

@@ -140,6 +140,10 @@ export function readRows(text: string): RawRow[] {
   });
 }
 
+export function periodsFor(hours: number, slotMinutes: number): number {
+  return Math.max(1, Math.floor((hours * 60) / slotMinutes + 0.5 + 1e-9));
+}
+
 function toNumber(value: string): number {
   const n = Number.parseFloat(value.trim());
   return Number.isFinite(n) ? n : 0;
@@ -567,26 +571,25 @@ function buildReport(
     examples: [...new Set(zero.map((e) => `${e.code} ${e.title}`))],
   });
 
-  const offGrid = rows.filter((r) =>
-    [r.fields["Lec Hrs"], r.fields["Lab Hrs"]].some((h) => {
-      const v = toNumber(h);
-      return Math.abs(v * 4 - Math.round(v * 4)) > 1e-9;
-    }),
-  );
-  const offGridValues = new Map<string, number>();
-  for (const r of offGrid) {
-    for (const h of [r.fields["Lec Hrs"], r.fields["Lab Hrs"]]) {
-      const v = toNumber(h);
-      if (Math.abs(v * 4 - Math.round(v * 4)) > 1e-9) offGridValues.set(String(v), (offGridValues.get(String(v)) ?? 0) + 1);
-    }
+  const PERIOD = 90;
+  const offPeriod = (v: number) => v > 0 && Math.abs(periodsFor(v, PERIOD) * PERIOD - v * 60) > 1e-6;
+  const offGrid = entries.filter((e) => !e.noClassroom && (offPeriod(e.lecHours) || offPeriod(e.labHours)));
+  const offGridValues = new Map<number, number>();
+  for (const e of offGrid) {
+    for (const v of [e.lecHours, e.labHours]) if (offPeriod(v)) offGridValues.set(v, (offGridValues.get(v) ?? 0) + 1);
   }
+  const roundingExample = (v: number, n: number) => {
+    const periods = periodsFor(v, PERIOD);
+    const change = periods * PERIOD - v * 60;
+    return `${v} h → ${(periods * PERIOD) / 60} h (${periods} ${periods === 1 ? "period" : "periods"}), ${Math.round(Math.abs(change))} min ${change > 0 ? "more" : "less"} a week (${n} values)`;
+  };
   add({
     id: "off-grid-hours",
-    title: "Hours that don't fit a 15-minute clock grid",
+    title: "Hours that are not whole 90-minute periods",
     count: offGrid.length,
     unit: "rows",
     handling: "Weekly hours are rounded to the nearest whole 90-minute period (an exact half rounds up), and the rounding is shown on the session.",
-    examples: [...offGridValues].sort((a, b) => Number(a[0]) - Number(b[0])).map(([v, n]) => `${v} h (${n} values)`),
+    examples: [...offGridValues].sort((a, b) => a[0] - b[0]).map(([v, n]) => roundingExample(v, n)),
   });
 
   const titleVariants: string[] = [];

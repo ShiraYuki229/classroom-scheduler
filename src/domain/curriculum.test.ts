@@ -73,9 +73,17 @@ describe("profiling counts on the real curriculum file", () => {
     expect(issue("elective-placeholders").count).toBe(8);
     expect(issue("elective-pool").count).toBe(18);
     expect(issue("no-classroom").count).toBe(20);
-    expect(issue("off-grid-hours").count).toBe(108);
+    expect(issue("off-grid-hours").count).toBe(531);
     expect(issue("title-variants").count).toBe(26);
     expect(issue("stray-spaces").count).toBe(1253);
+  });
+
+  it("lists hours that are not whole 90-minute periods with the change in weekly class time", () => {
+    const { title, examples } = issue("off-grid-hours");
+    expect(title).toBe("Hours that are not whole 90-minute periods");
+    expect(examples).toContain("3.5 h → 3 h (2 periods), 30 min less a week (266 values)");
+    expect(examples).toContain("7 h → 7.5 h (5 periods), 30 min more a week (3 values)");
+    expect(examples.map((e) => e.split(" h ")[0])).toEqual(["1.17", "1.2", "1.25", "2.33", "2.34", "2.5", "3.5", "3.7", "3.75", "7"]);
   });
 
   it("reports the extra problems the profiling found", () => {

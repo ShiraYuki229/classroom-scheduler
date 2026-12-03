@@ -2,6 +2,7 @@ import {
   BS_PROGRAMS,
   findLectureLabPairs,
   GRADUATE_PROGRAMS,
+  periodsFor,
   type Curriculum,
   type CurriculumEntry,
   type NoClassroomReason,
@@ -81,10 +82,6 @@ const NO_CLASSROOM_REASON: Record<NoClassroomReason, string> = {
 };
 
 const PROGRAM_ORDER: readonly string[] = [...BS_PROGRAMS, ...GRADUATE_PROGRAMS];
-
-export function periodsFor(hours: number, slotMinutes: number): number {
-  return Math.max(1, Math.floor((hours * 60) / slotMinutes + 0.5 + 1e-9));
-}
 
 function sectionLetter(i: number): string {
   return i < 26 ? String.fromCharCode(65 + i) : `S${i + 1}`;
