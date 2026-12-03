@@ -39,7 +39,7 @@ export const PREFERENCES = {
 
 const PENALTY = {
   overloadPerHour: 10,
-  gapPerHour: 5,
+  gapPerHour: 10,
   dayLoadPerHour: 0.15,
   sharedCourseOverlap: 3,
   otherBuilding: 2,
@@ -58,7 +58,7 @@ const DAYS = 6;
 interface Info {
   s: Session;
   len: number;
-  sec: Int32Array;
+  secs: Int32Array[];
   inst: Int32Array | null;
   rooms: number[];
   unit: number;
@@ -166,7 +166,7 @@ export function schedule(input: ScheduleInput): ScheduleResult {
   const infos: Info[] = sessions.map((s, k) => ({
     s,
     len: Math.max(1, Math.ceil(s.minutes / slot - 1e-9)),
-    sec: occFor(sectionOcc, s.sectionId),
+    secs: s.attendees.map((a) => occFor(sectionOcc, a)),
     inst: s.instructorId ? occFor(instructorOcc, s.instructorId) : null,
     rooms: s.getsRoom
       ? rooms.flatMap((r, ri) => (r.type === s.roomType && r.capacity >= s.students ? [ri] : []))
@@ -195,7 +195,7 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     return true;
   };
   const sectionFree = (inf: Info, base: number) =>
-    gridFree(base, inf.len) && free(inf.sec, base, inf.len) && (!inf.inst || free(inf.inst, base, inf.len));
+    gridFree(base, inf.len) && inf.secs.every((sec) => free(sec, base, inf.len)) && (!inf.inst || free(inf.inst, base, inf.len));
 
   const scratch = new Uint8Array(S);
   let scratchHasLongLab = false;
@@ -320,11 +320,11 @@ export function schedule(input: ScheduleInput): ScheduleResult {
   const penaltyFor = (adds: readonly Add[]) => {
     const first = infos[adds[0]!.i]!;
     let p = 0;
-    let seenDays = 0;
-    for (const a of adds) {
-      if (seenDays & (1 << a.day)) continue;
-      seenDays |= 1 << a.day;
-      p += dayDelta(first.sec, a.day, adds);
+    const daysBySec = new Map<Int32Array, number>();
+    for (const a of adds) for (const sec of infos[a.i]!.secs) daysBySec.set(sec, (daysBySec.get(sec) ?? 0) | (1 << a.day));
+    for (const [sec, mask] of daysBySec) {
+      const attending = adds.filter((a) => infos[a.i]!.secs.includes(sec));
+      for (const day of days) if (mask & (1 << day)) p += dayDelta(sec, day, attending);
     }
     for (const a of adds) {
       const inf = infos[a.i]!;
@@ -414,12 +414,12 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     const inf = infos[a.i]!;
     const base = a.day * S + a.slot;
     for (let k = 0; k < inf.len; k++) {
-      inf.sec[base + k] = id + 1;
+      for (const sec of inf.secs) sec[base + k] = id + 1;
       if (inf.inst) inf.inst[base + k] = id + 1;
       if (a.room >= 0) roomOcc[a.room]![base + k] = id + 1;
     }
     placedBy[a.i] = id;
-    dayPenaltyCache.get(inf.sec)?.fill(Number.NaN);
+    for (const sec of inf.secs) dayPenaltyCache.get(sec)?.fill(Number.NaN);
     const codeSet = recsByCode.get(inf.s.code) ?? new Set<number>();
     codeSet.add(id);
     recsByCode.set(inf.s.code, codeSet);
@@ -438,13 +438,13 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     const inf = infos[r.i]!;
     const base = r.day * S + r.slot;
     for (let k = 0; k < inf.len; k++) {
-      inf.sec[base + k] = 0;
+      for (const sec of inf.secs) sec[base + k] = 0;
       if (inf.inst) inf.inst[base + k] = 0;
       if (r.room >= 0) roomOcc[r.room]![base + k] = 0;
     }
     placedBy[r.i] = -1;
     recs[id] = null;
-    dayPenaltyCache.get(inf.sec)?.fill(Number.NaN);
+    for (const sec of inf.secs) dayPenaltyCache.get(sec)?.fill(Number.NaN);
     recsByCode.get(inf.s.code)?.delete(id);
     if (r.room >= 0 && inf.s.kind === "lecture") {
       const counts = buildingCount.get(inf.s.sectionId);
@@ -532,7 +532,7 @@ export function schedule(input: ScheduleInput): ScheduleResult {
       for (let st = 0; st + inf.len <= S; st++) {
         const bases = [day * S + st];
         const sectionBlockers: number[] = [];
-        if (!bases.every((b) => gridFree(b, inf.len) && blockersIn(inf.sec, b, inf.len, sectionBlockers))) continue;
+        if (!bases.every((b) => gridFree(b, inf.len) && inf.secs.every((sec) => blockersIn(sec, b, inf.len, sectionBlockers)))) continue;
         if (inf.inst && !bases.every((b) => blockersIn(inf.inst!, b, inf.len, sectionBlockers))) continue;
         const roomChoices = inf.s.getsRoom ? inf.rooms : [-1];
         for (const r of roomChoices) {
@@ -669,7 +669,7 @@ export function schedule(input: ScheduleInput): ScheduleResult {
       }
       return null;
     };
-    const sectionClash = clashWith(inf.sec);
+    const sectionClash = inf.secs.map(clashWith).find((c) => c !== null) ?? null;
     if (sectionClash) return { add: null, problem: `${s.sectionId} already has ${sectionClash} then` };
     if (inf.inst) {
       const c = clashWith(inf.inst);

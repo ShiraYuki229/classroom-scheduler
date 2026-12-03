@@ -23,7 +23,7 @@ function usePriorities() {
 }
 
 export function sessionLabel(s: ScoredSession["session"]): string {
-  const part = s.kind === "lab" ? "lab" : s.meetings > 1 ? `lecture ${s.meeting}/${s.meetings}` : "lecture";
+  const part = s.meetings === 1 ? s.kind : s.kind === "lab" ? `lab group ${s.meeting}/${s.meetings}` : `lecture ${s.meeting}/${s.meetings}`;
   return `${part} · ${formatDuration(s.minutes)}`;
 }
 

@@ -2,6 +2,8 @@
 import { readFileSync } from "node:fs";
 import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
+import curriculumCsv from "../data/mme-curriculum.csv?raw";
+import { BS_PROGRAMS, cleanCurriculum } from "./curriculum";
 import {
   activeOffTermSections,
   isAbolished,
@@ -13,6 +15,9 @@ import {
   sectionsNeeded,
   summarizeRegistrar,
 } from "./registrar";
+import { DEFAULT_WEIGHTS, prioritize } from "./priority";
+import { schedule } from "./scheduler";
+import { buildTerm } from "./sessions";
 import { DEFAULT_SETUP } from "./setup";
 import { inflateRaw, unzipFiles, zipFiles } from "./zip";
 
@@ -112,5 +117,66 @@ describe("reading ZIP archives", () => {
 
   it("refuses a file that is not a ZIP archive", () => {
     expect(() => parseRegistrarXlsx(text)).toThrow("not a ZIP archive");
+  });
+});
+
+describe("off-term sections in the term plan", () => {
+  const curriculum = cleanCurriculum(curriculumCsv);
+  const plan = buildTerm({ curriculum, setup: DEFAULT_SETUP, includedPrograms: [...BS_PROGRAMS], electiveChoices: {}, registrar: july });
+  const offTerm = plan.sections.filter((s) => s.kind === "off-term");
+
+  it("adds each off-term section whose course is in the curriculum, once, after the block sections", () => {
+    expect(offTerm.length).toBe(51);
+    expect(new Set(offTerm.map((s) => s.id)).size).toBe(51);
+    expect(plan.sections.findIndex((s) => s.kind === "off-term")).toBe(plan.sections.filter((s) => s.kind === "block").length);
+    const notInCurriculum = plan.skipped.filter((s) => s.reason === "not in the curriculum of the included programs");
+    expect(notInCurriculum.map((s) => s.cohort)).toEqual([
+      "ME134-3 E01",
+      "ME134-3 E02",
+      "ME150-3 E01",
+      "ME150-3 E02",
+      "ME160P-3 E01",
+      "ME160P-3 E02",
+      "MFGE60 E01",
+      "NRGY160P-3 E01",
+    ]);
+  });
+
+  it("takes hours from the curriculum row, and size from enrollment or from max slots when enrollment is 0", () => {
+    const row = (course: string, section: string) => july.sections.find((s) => s.course === course && s.section === section)!;
+    expect([row("ME133-3", "E01").enrolled, row("ME133-3", "E01").maxSlots]).toEqual([0, 30]);
+    expect([row("ME134L-3", "E01").enrolled, row("ME134L-3", "E01").maxSlots]).toEqual([1, 30]);
+    const me133 = offTerm.find((s) => s.id === "ME133-3 E01")!;
+    expect(me133).toMatchObject({ program: "BSME", year: 3, version: 2024, letter: "E01", students: 30 });
+    const sessions = plan.sessions.filter((s) => s.sectionId === "ME133-3 E01");
+    expect(sessions.map((s) => [s.id.split("|")[2], s.minutes])).toEqual([
+      ["lec1", 90],
+      ["lec2", 90],
+      ["lec3", 90],
+    ]);
+    expect(sessions.every((s) => s.students === 30 && s.code === "ME133-3" && s.weeklyHours === 4.5)).toBe(true);
+    expect(offTerm.find((s) => s.id === "ME134L-3 E01")!.students).toBe(1);
+    const lab = plan.sessions.filter((s) => s.sectionId === "ME139L-3 E01");
+    expect(lab.map((s) => [s.id.split("|")[2], s.kind, s.minutes, s.roomType])).toEqual([["lab1", "lab", 540, "mme-lab"]]);
+  });
+
+  it("places every Term 1 session once the off-term sections are included", () => {
+    const order = prioritize(plan, curriculum, DEFAULT_SETUP, DEFAULT_WEIGHTS, {});
+    const result = schedule({
+      sessions: plan.sessions,
+      units: order.units,
+      rooms: DEFAULT_SETUP.rooms,
+      grid: DEFAULT_SETUP.grid,
+      pins: {},
+    });
+    expect(plan.sessions).toHaveLength(321);
+    expect(result.placements).toHaveLength(321);
+    expect(result.unplaced).toEqual([]);
+  });
+
+  it("leaves the plan unchanged without a registrar file", () => {
+    const without = buildTerm({ curriculum, setup: DEFAULT_SETUP, includedPrograms: [...BS_PROGRAMS], electiveChoices: {} });
+    expect(plan.sections.filter((s) => s.kind === "block")).toEqual(without.sections);
+    expect(plan.sessions.slice(0, without.sessions.length)).toEqual(without.sessions);
   });
 });

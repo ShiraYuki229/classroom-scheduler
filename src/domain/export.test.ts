@@ -34,7 +34,7 @@ describe("timetable CSV export", () => {
     const rows = parseCsv(sectionTimetableCsv(data, ["BSME 1-A"]));
     expect(rows[0]).toEqual([...SECTION_CSV_HEADER]);
     const body = rows.slice(1);
-    expect(body.length).toBe(17);
+    expect(body.length).toBe(20);
     for (const r of body) {
       expect(r.length).toBe(SECTION_CSV_HEADER.length);
       expect(r[0]).toBe("BSME 1-A");
@@ -43,9 +43,12 @@ describe("timetable CSV export", () => {
     const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
     const keys = body.map((r) => days.indexOf(r[1]!) * 10000 + Number(r[2]!.replace(":", "")));
     expect(keys).toEqual([...keys].sort((a, b) => a - b));
-    const lab = body.find((r) => r[4] === "ME123L-5")!;
-    expect(lab.slice(6, 12)).toEqual(["Lab", "9", lab[8], "MME Building", "MME engineering lab", "MME"]);
-    expect(lab[8]).toMatch(/^MME Lab \d$/);
+    const labs = body.filter((r) => r[4] === "ME123L-5");
+    expect(labs.map((r) => r[6]).sort()).toEqual(["Lab group 1 of 2", "Lab group 2 of 2"]);
+    for (const lab of labs) {
+      expect(lab.slice(7, 12)).toEqual(["9", lab[8], "MME Building", "MME engineering lab", "MME"]);
+      expect(lab[8]).toMatch(/^MME Lab \d$/);
+    }
     const service = body.find((r) => r[4] === "MATH176")!;
     expect(service.slice(8, 12)).toEqual(["", "", "", "MATH"]);
   });

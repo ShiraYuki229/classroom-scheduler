@@ -115,18 +115,21 @@ export function validateTimetable(
     const lecture = lectureKey(s);
     if (lecture) lectures.set(lecture, [...(lectures.get(lecture) ?? []), { day: p.day, start: p.start, end, room: p.roomId, s }]);
     const item = { p, s, end };
-    addTo(`section|${s.sectionId}|${p.day}`, item);
+    for (const a of s.attendees) addTo(`section|${a}|${p.day}`, item);
     if (p.roomId) addTo(`room|${p.roomId}|${p.day}`, item);
     if (s.instructorId) addTo(`instructor|${s.instructorId}|${p.day}`, item);
   }
 
+  const reported = new Set<string>();
   for (const [key, items] of byResource) {
     items.sort((a, b) => a.p.start - b.p.start);
     const kind = key.split("|")[0] as "section" | "room" | "instructor";
     let latest = items[0]!;
     for (let i = 1; i < items.length; i++) {
       const cur = items[i]!;
-      if (cur.p.start < latest.end) {
+      const pair = `${kind}|${latest.s.id}|${cur.s.id}`;
+      if (cur.p.start < latest.end && !reported.has(pair)) {
+        reported.add(pair);
         const rule: HardRule = kind === "section" ? "section-clash" : kind === "room" ? "room-clash" : "instructor-clash";
         const who =
           kind === "section"

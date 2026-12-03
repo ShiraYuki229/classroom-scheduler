@@ -101,14 +101,21 @@ describe("90-minute periods", () => {
       expect(broken).toEqual([]);
       const threes = input.sessions.filter((s) => s.kind === "lecture" && s.meetings === 3 && s.meeting === 1);
       expect(threes.length).toBeGreaterThan(5);
+      const placed = new Set(result.placements.map((p) => p.sessionId));
       const counts = new Map<string, number>();
+      let partial = 0;
       for (const s of threes) {
-        const pattern = patterns.get(`${s.sectionId}|${s.entryId}`);
-        if (pattern === undefined) continue;
+        const meetings = [1, 2, 3].map((m) => s.id.replace(/lec1$/, `lec${m}`));
+        if (!meetings.every((id) => placed.has(id))) {
+          partial += meetings.some((id) => placed.has(id)) ? 1 : 0;
+          continue;
+        }
+        const pattern = patterns.get(`${s.sectionId}|${s.entryId}`)!;
         expect(["1+1+1", "2+1", "3"]).toContain(pattern);
         counts.set(pattern, (counts.get(pattern) ?? 0) + 1);
       }
-      console.log(`Term ${term}, ${n} section(s): 3-period lecture patterns`, Object.fromEntries(counts));
+      console.log(`Term ${term}, ${n} section(s): 3-period lecture patterns`, Object.fromEntries(counts), `partly placed ${partial}`);
+      expect(partial).toBeLessThanOrEqual(1);
     },
   );
 
@@ -192,26 +199,33 @@ describe("preferences on the default setup", () => {
     expect(near / paired).toBeGreaterThanOrEqual(0.8);
   });
 
-  it("keeps section days short, with no gap over 3 hours", () => {
-    const bySectionDay = new Map<string, { start: number; end: number; s: Session }[]>();
+  it("keeps each student group's days short, with no gap over 3 hours", () => {
+    const byGroupDay = new Map<string, { start: number; end: number; s: Session }[]>();
     for (const p of result.placements) {
       const s = byId.get(p.sessionId)!;
-      const key = `${s.sectionId}|${p.day}`;
-      const list = bySectionDay.get(key) ?? [];
-      list.push({ start: p.start, end: p.start + s.minutes, s });
-      bySectionDay.set(key, list);
+      for (const a of s.attendees) {
+        const key = `${a}|${p.day}`;
+        const list = byGroupDay.get(key) ?? [];
+        list.push({ start: p.start, end: p.start + s.minutes, s });
+        byGroupDay.set(key, list);
+      }
     }
     const long: string[] = [];
+    const gaps: string[] = [];
     let limited = 0;
-    for (const [key, list] of bySectionDay) {
+    for (const [key, list] of byGroupDay) {
       list.sort((x, y) => x.start - y.start);
-      for (let k = 1; k < list.length; k++) expect(list[k]!.start - list[k - 1]!.end, `${key} gap`).toBeLessThanOrEqual(180);
+      for (let k = 1; k < list.length; k++) {
+        const gap = list[k]!.start - list[k - 1]!.end;
+        if (gap > 180) gaps.push(`${key} ${gap / 60} h before ${list[k]!.s.code}`);
+      }
       if (list.some((x) => x.s.kind === "lab" && x.s.minutes >= 4 * 90)) continue;
       limited++;
       const load = list.reduce((n, x) => n + x.end - x.start, 0);
       if (load > 480) long.push(`${key} ${load / 60} h`);
     }
-    console.log(`over 8 h: ${long.length}/${limited}`, long);
+    console.log(`over 8 h: ${long.length}/${limited}`, long, `gaps over 3 h: ${gaps.length}/${byGroupDay.size}`, gaps);
+    expect(gaps).toEqual([]);
     expect(long.length / limited).toBeLessThanOrEqual(0.1);
   });
 });
@@ -270,6 +284,7 @@ describe("one-swap repair", () => {
     partnerCode: null,
     coupledNote: null,
     students: 30,
+    attendees: [sectionId],
     instructorId: null,
   });
 
