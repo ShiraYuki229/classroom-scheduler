@@ -606,14 +606,29 @@ export function schedule(input: ScheduleInput): ScheduleResult {
     }
     let sectionWindows = 0;
     let roomWindows = 0;
+    const ruleDays = new Set<number>();
+    let fitWindows = 0;
     for (const day of days) {
       for (let st = 0; st + inf.len <= S; st++) {
         const bases = [day * S + st];
-        if (bases.every((b) => sectionFree(inf, b))) sectionWindows++;
-        if (s.getsRoom && bases.every((b) => gridFree(b, inf.len)) && inf.rooms.some((r) => bases.every((b) => free(roomOcc[r]!, b, inf.len)))) roomWindows++;
+        const sectionOpen = bases.every((b) => sectionFree(inf, b));
+        if (sectionOpen) sectionWindows++;
+        const openRooms = s.getsRoom && bases.every((b) => gridFree(b, inf.len)) ? inf.rooms.filter((r) => bases.every((b) => free(roomOcc[r]!, b, inf.len))) : [];
+        if (openRooms.length > 0) roomWindows++;
+        for (const room of sectionOpen ? (s.getsRoom ? openRooms : [-1]) : []) {
+          if (sameDayClash({ i: g[0]!, day, slot: st, room }, [])) ruleDays.add(day);
+          else fitWindows++;
+        }
       }
     }
     const others = s.kind === "lab" ? "labs" : "classes";
+    if (ruleDays.size > 0 && fitWindows === 0) {
+      const dayList = [...ruleDays].map((d) => DAY_LONG_NAMES[d]).join(" and ");
+      return {
+        reason: `${s.code} for ${sec} already meets on ${dayList}, and its other free times there are not right next to that meeting in the same room. Two meetings of one lecture can share a day only back to back in the same room.`,
+        fixes: ["Add another teaching day", "Free the period next to its other meeting", `Lower the priority of ${sec}'s other ${others}`],
+      };
+    }
     if (sectionWindows === 0) {
       return {
         reason: `${sec} has no ${dur} free in a row on any day.`,

@@ -326,6 +326,28 @@ describe("one-swap repair", () => {
     expect(patterns.get("S1|L")).toBe("3");
   });
 
+  it("explains a meeting whose only free times break the same-day rule", () => {
+    const meeting = (m: number): Session => ({ ...make(`L|lec${m}`, "S1", 90, true), code: "CM011", entryId: "L", meeting: m, meetings: 2, unitId: "L" });
+    const blocked = [9, 12, 15, 18].map((h) => ({ day: 0, start: h * 60, end: h * 60 + 90 }));
+    const input: ScheduleInput = {
+      sessions: [meeting(1), meeting(2)],
+      units: [{ unitId: "L", sessionIds: ["L|lec1", "L|lec2"] }],
+      rooms: [room],
+      grid: { ...DEFAULT_SETUP.grid, days: [0], blocked },
+      pins: {},
+    };
+    const result = expectSound(input);
+    expect(result.placements.map((p) => p.sessionId)).toEqual(["L|lec1"]);
+    expect(result.unplaced).toEqual([
+      {
+        sessionId: "L|lec2",
+        reason:
+          "CM011 for S1 already meets on Monday, and its other free times there are not right next to that meeting in the same room. Two meetings of one lecture can share a day only back to back in the same room.",
+        fixes: ["Add another teaching day", "Free the period next to its other meeting", "Lower the priority of S1's other classes"],
+      },
+    ]);
+  });
+
   it("reports a pin that is not at the start of a period", () => {
     const input: ScheduleInput = {
       sessions: [make("A", "S1", 90, false)],
